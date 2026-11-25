@@ -13,6 +13,7 @@ import { newMessage } from "./messages.js";
 import { startSecureTest, enterFullScreen, secureRulesHtml, MAX_EXITS } from "../secure-test.js";
 import { matchingBody, wireMatching, readMatching, fillMatching, crosswordBody, wireCrossword, readCrossword, fillCrossword } from "../question-kinds.js";
 import { openReview, reviewItems } from "../answer-review.js";
+import { loadWindowHosts, viaWindow } from "../module-window.js";
 
 const UPLOAD_BUCKET = "learner-uploads";
 const VIDEO_BUCKET = "welcome-videos";
@@ -819,7 +820,9 @@ async function modulePlayer(main, ctx, programId, stepId) {
   if (!done && !mode.preview) sb.rpc("start_step", { p_step: stepId }).then(() => {});
 
   const frame = main.querySelector("iframe");
-  const moduleOrigin = new URL(link.url).origin;
+  // Modules from approved websites open through the platform's address, so their final screen can be seen
+  const moduleUrl = viaWindow(link.url, await loadWindowHosts());
+  const moduleOrigin = new URL(moduleUrl, location.href).origin;
   const statusPill = main.querySelector("[data-module-status]");
 
   const recordCompletion = async (rawScore) => {
@@ -854,7 +857,7 @@ async function modulePlayer(main, ctx, programId, stepId) {
     stopWatching();
     stopFullScreen();
   }, { once: true });
-  frame.src = link.url;
+  frame.src = moduleUrl;
 }
 
 // Looks at what the learner can see in the module. When the final-screen words

@@ -4,6 +4,7 @@ import { brand, team,
   esc, toast, openModal, icons, stepIcon, statusPill, fmtDate, fmtDateTime, toLocalInput, fromLocalInput,
   PROGRAM_TYPE, TRAINING_TYPE, isProject, PROGRAM_STATUS, STEP_TYPE, LIBS, loadScript, downloadBlob, safeName, learningMinutes,
 } from "../ui.js";
+import { loadWindowHosts, canTrack } from "../module-window.js";
 import { renderFormBuilder } from "./form-builder.js";
 import { renderFormResults } from "./form-results.js";
 import { tasksTab } from "./program-tasks.js";
@@ -58,7 +59,7 @@ const STATUS_EFFECT = {
 };
 
 const LINK_HINT = {
-  module: "The module's address on the team's GitHub, e.g. https://….github.io/module-1/",
+  module: "The module's address (the link that opens it). Modules from approved websites are tracked automatically.",
   ilt_session: "The Microsoft Teams meeting link.",
   survey: "Optional: an external survey link (e.g. Microsoft Forms). Leave empty to build the survey here with Build.",
   resource: "The SharePoint link to the document or folder (Share → Copy Link). Learners need SharePoint access to open it. It's an extra: learners click Mark As Reviewed, and it doesn't count toward completion.",
@@ -438,9 +439,10 @@ async function closeAndArchive(program, reload) {
   }));
 }
 
-// RCM Academy Hub can only see a module's screen when both are on the same website
-// (the same GitHub account), e.g. https://<account>.github.io/...
-const sameSite = (url) => { try { return new URL(url).origin === location.origin; } catch { return false; } };
+// The platform can only see a module's screen when it's on the platform's website, or opens
+// through the module window (an approved website, set in Cloudflare)
+let windowHosts = [];
+const sameSite = (url) => canTrack(url, windowHosts);
 
 // Embedded one-to-one rows come back as an object or a one-item list
 const linkOf = (step) => (Array.isArray(step.step_links) ? step.step_links[0]?.url : step.step_links?.url) ?? "";
@@ -615,6 +617,7 @@ async function welcomeTab(area, program, reload) {
 // Learning journey
 // =====================================================================
 async function journeyTab(area, program, reload) {
+  windowHosts = await loadWindowHosts();
   const { data: steps, error } = await sb.from("program_steps")
     .select("*, step_links(url), assessment_questions(count)")
     .eq("program_id", program.id).order("position");
