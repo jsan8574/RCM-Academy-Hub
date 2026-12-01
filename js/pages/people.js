@@ -191,7 +191,7 @@ function onListClick(e, main) {
 // ---------------------------------------------------------------------
 // Shared bits
 // ---------------------------------------------------------------------
-function passwordField(label = "Temporary password") {
+export function passwordField(label = "Temporary password") {
   return `
     <label class="field">${label}
       <div class="field-row">
@@ -209,11 +209,11 @@ function emailBox() {
     <span class="hint">(from the ${brand.team} mailbox, within about 30 minutes)</span></label>`;
 }
 
-function wireGenerate(form) {
+export function wireGenerate(form) {
   form.querySelector("[data-generate]")?.addEventListener("click", () => { form.password.value = generatePassword(); });
 }
 
-function showCredentials(person, password, emailed = false) {
+export function showCredentials(person, password, emailed = false) {
   const text = `${brand.platform}\n${portalUrl()}\n\nEmail: ${person.email}\nTemporary password: ${password}\n\nYou'll be asked to set your own password when you first sign in.`;
   const { form } = openModal({
     title: emailed ? "Sign-In Details Are On Their Way" : "Share These Sign-In Details",

@@ -57,7 +57,7 @@ export async function renderCalendar(main, ctx) {
   }));
 
   const { data: programs, error } = await sb.from("programs")
-    .select("id, title, program_type, client, status, start_date, due_date, program_steps(id, title, step_type, session_start, session_end, due_at)");
+    .select("id, title, program_type, client, status, start_date, due_date, owner:profiles!programs_owner_id_fkey(full_name), program_steps(id, title, step_type, session_start, session_end, due_at)");
   const box = main.querySelector("#cal");
   if (!box.isConnected) return;
   if (error) {
@@ -79,7 +79,7 @@ export async function renderCalendar(main, ctx) {
   const allItems = [];
   for (const p of programs) {
     const open = `#/programs/${p.id}`;
-    const base = { program: p.title, client: p.client, status: p.status };
+    const base = { program: p.title, client: p.client, status: p.status, pid: p.id };
     if (p.start_date) allItems.push({ ...base, kind: "start", day: p.start_date, sort: "~0", title: p.title, sub: isProject(p) ? "Project starts" : "Program starts", href: open });
     if (p.due_date) allItems.push({ ...base, kind: "due", day: p.due_date, sort: "~1", title: p.title, sub: isProject(p) ? "Project due" : "Program due", href: open });
     for (const s of p.program_steps ?? []) {
@@ -118,7 +118,7 @@ export async function renderCalendar(main, ctx) {
     main.querySelector(".count").textContent = `${sessions} live session${sessions === 1 ? "" : "s"} this month`;
 
     const chip = (i) => `
-      <a class="cal-item ${KIND[i.kind].cls}" href="${esc(i.href)}" title="${esc([i.time, i.title, i.sub].filter(Boolean).join(" · "))}">
+      <a class="cal-item ${KIND[i.kind].cls}" href="${esc(i.href)}"${i.kind === "start" || i.kind === "due" ? ` data-pid="${i.pid}"` : ` title="${esc([i.time, i.title, i.sub].filter(Boolean).join(" · "))}"`}>
         ${i.time ? `<b>${esc(i.time.split(" – ")[0])}</b> ` : ""}${esc(i.title)}${i.kind === "stepdue" ? "" : `<small>${esc(i.sub)}</small>`}
       </a>`;
     const todayKey = dayKey(today);
@@ -151,8 +151,57 @@ export async function renderCalendar(main, ctx) {
     box.querySelectorAll("[data-day]").forEach((b) => b.addEventListener("click", () => showDay(b.dataset.day, byDay[b.dataset.day])));
   };
 
+  // Hovering a program's start or due date shows its summary
+  const byId = new Map(programs.map((p) => [p.id, p]));
+  const tip = document.createElement("div");
+  tip.className = "cal-tip";
+  tip.hidden = true;
+  box.after(tip);
+  box.addEventListener("mouseover", (e) => {
+    const a = e.target.closest("[data-pid]");
+    const p = a && byId.get(a.dataset.pid);
+    if (!p) { tip.hidden = true; return; }
+    tip.innerHTML = summaryCard(p);
+    tip.hidden = false;
+    const r = a.getBoundingClientRect();
+    const w = tip.offsetWidth, h = tip.offsetHeight;
+    const left = Math.min(Math.max(8, r.left), window.innerWidth - w - 8);
+    const top = r.bottom + h + 8 > window.innerHeight ? r.top - h - 6 : r.bottom + 6;
+    tip.style.left = `${left}px`;
+    tip.style.top = `${Math.max(8, top)}px`;
+  });
+  box.addEventListener("mouseleave", () => { tip.hidden = true; });
+  const hide = () => { tip.hidden = true; if (!tip.isConnected) window.removeEventListener("scroll", hide, true); };
+  window.addEventListener("scroll", hide, { passive: true, capture: true });
+
   main.querySelectorAll("[data-f]").forEach((el) => el.addEventListener("input", () => { filters[el.dataset.f] = el.value; draw(); }));
   draw();
+}
+
+// Monday–Friday days from start to due, both included
+function workingDays(start, due) {
+  const a = new Date(`${start}T00:00:00`), b = new Date(`${due}T00:00:00`);
+  if (b < a) return 0;
+  let n = 0;
+  for (const d = new Date(a); d <= b; d.setDate(d.getDate() + 1)) if (d.getDay() % 6) n++;
+  return n;
+}
+const longDate = (k) => new Date(`${k}T00:00:00`).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
+
+function summaryCard(p) {
+  const rows = [];
+  if (p.start_date && p.due_date) {
+    const wd = workingDays(p.start_date, p.due_date);
+    const weeks = Math.round((wd / 5) * 10) / 10;
+    rows.push(["Duration", `${wd} working day${wd === 1 ? "" : "s"} · ${weeks} week${weeks === 1 ? "" : "s"}`]);
+  }
+  if (p.start_date) rows.push(["Starts", longDate(p.start_date)]);
+  if (p.due_date) rows.push(["Due", longDate(p.due_date)]);
+  rows.push(["Owner", p.owner?.full_name || "Not Set"]);
+  return `
+    <strong>${esc(p.title)}</strong>
+    <span class="muted small">${isProject(p) ? "Project" : "Program"}${p.client ? ` · ${esc(p.client)}` : ""}</span>
+    <dl>${rows.map(([k, v]) => `<dt>${k}</dt><dd>${esc(v)}</dd>`).join("")}</dl>`;
 }
 
 function dayLabel(k) {

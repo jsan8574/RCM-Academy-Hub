@@ -10,6 +10,7 @@ import { renderFormResults } from "./form-results.js";
 import { tasksTab } from "./program-tasks.js";
 import { reviewsTab } from "./program-reviews.js";
 import { importTeamsReport, showTeamsReport, fmtMin, tierOf, diffText } from "./teams-attendance.js";
+import { shareReport } from "./report-link.js";
 
 const VIDEO_BUCKET = "welcome-videos";
 const UPLOAD_BUCKET = "learner-uploads";
@@ -97,6 +98,7 @@ export async function renderProgramEditor(main, ctx) {
         ${(project ? PROJECT_NEXT : NEXT_STATUS)[program.status].map(([to, label], i) =>
           `<button class="btn ${i === 0 ? "primary" : ""}" data-status="${to}">${label}</button>`).join("")}
         ${project ? "" : `<a class="btn" href="#/preview/new/${id}">${icons.eye} Preview As Learner</a>`}
+        <button class="btn" data-share>${icons.link} Share Report</button>
         ${program.status === "completed" && !project ? `<button class="btn primary" data-archive>${icons.archive} Close &amp; Archive</button>` : ""}
         ${project ? "" : `<button class="btn" data-duplicate>Duplicate</button>`}
         ${canDelete ? `<button class="btn danger" data-delete>${icons.trash} Delete</button>` : ""}
@@ -111,6 +113,7 @@ export async function renderProgramEditor(main, ctx) {
   main.querySelectorAll("[data-status]").forEach((b) =>
     b.addEventListener("click", () => changeStatus(program, b.dataset.status, b.textContent, reload)));
   main.querySelector("[data-duplicate]")?.addEventListener("click", () => duplicateProgram(program, ctx.me));
+  main.querySelector("[data-share]").addEventListener("click", () => shareReport(program));
   main.querySelector("[data-archive]")?.addEventListener("click", () => closeAndArchive(program, reload));
   main.querySelector("[data-delete]")?.addEventListener("click", () => deleteProgram(program));
 

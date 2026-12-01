@@ -11,6 +11,7 @@ import { renderTasksDashboard } from "./pages/tasks-dashboard.js";
 import { renderActivityLog } from "./pages/activity-log.js";
 import { renderLeaderReviews } from "./pages/program-reviews.js";
 import { renderCalendar } from "./pages/calendar.js";
+import { loadDepartments, switchDepartment, openDepartments } from "./pages/departments.js";
 
 const root = document.getElementById("root");
 const MIN_PASSWORD = 8;
@@ -69,6 +70,7 @@ async function enter() {
     return showSignIn(`Your account isn't set up for ${brand.platform}, or it has been deactivated. Please contact the ${team()}.`);
   }
   me = profile;
+  await loadBrand();   // this person's department names
   if (me.must_change_password) return showNewPassword();
   showApp();
 }
@@ -221,8 +223,10 @@ function showApp() {
       <aside class="sidebar">
         <div class="brand">
           <div class="brand-mark">${icons.brand}</div>
-          <div><strong>${brand.platform}</strong><span>${esc(ROLE_LABEL[me.role])}</span></div>
+          <div><strong>${brand.platform}</strong><span>${me.is_super_admin ? "Super Admin" : esc(ROLE_LABEL[me.role])}</span></div>
         </div>
+        ${me.is_super_admin ? `<label class="dept-switch"><span>Department</span>
+          <select class="select" data-dept><option>${esc(brand.team)}</option></select></label>` : ""}
         <nav class="nav">${nav}</nav>
         <div class="sidebar-foot">
           <strong>${esc(me.full_name)}</strong>
@@ -230,6 +234,7 @@ function showApp() {
           <div class="links">
             <button class="link-btn" data-changepass>Change Password</button>
             ${me.role === "admin" ? '<button class="link-btn" data-orgsettings>Organization Settings</button>' : ""}
+            ${me.is_super_admin ? '<button class="link-btn" data-departments>Departments</button>' : ""}
             <button class="link-btn" data-signout>Sign Out</button>
           </div>
         </div>
@@ -240,7 +245,28 @@ function showApp() {
   root.querySelector("[data-signout]").addEventListener("click", () => sb.auth.signOut());
   root.querySelector("[data-changepass]").addEventListener("click", changePassword);
   root.querySelector("[data-orgsettings]")?.addEventListener("click", orgSettings);
+  root.querySelector("[data-departments]")?.addEventListener("click", openDepartments);
+  if (me.is_super_admin) fillDepartmentSwitch();
   route();
+}
+
+// Super Admin: pick a department to work in
+async function fillDepartmentSwitch() {
+  const sel = root.querySelector("[data-dept]");
+  let list = [];
+  try { list = await loadDepartments(); } catch { return; }
+  if (!sel?.isConnected || !list.length) return;
+  sel.innerHTML = list.map((d) => `<option value="${d.id}"${d.is_current ? " selected" : ""}>${esc(d.name)}</option>`).join("")
+    + '<option value="manage">Manage Departments…</option>';
+  sel.addEventListener("change", () => {
+    if (sel.value === "manage") {
+      sel.value = list.find((d) => d.is_current)?.id ?? "";
+      openDepartments();
+    } else {
+      sel.disabled = true;
+      switchDepartment(sel.value);
+    }
+  });
 }
 
 function route() {
@@ -298,7 +324,9 @@ const BAD_NAME = /[<>"`\\]/;
 function orgSettings() {
   openModal({
     title: "Organization Settings",
-    intro: "These names show on the sign-in page, every screen, the emails and the reports.",
+    intro: me.is_super_admin
+      ? "These names show on every screen and report in this department. The main department's names also show on the sign-in page and in the emails."
+      : "These names show on every screen and report in this department.",
     body: `
       <label class="field">Platform Name <input class="input" name="platform" maxlength="60" value="${esc(brand.platform)}" required>
         <span class="hint">For example, RCM Academy Hub.</span></label>
