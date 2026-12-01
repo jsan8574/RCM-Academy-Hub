@@ -78,16 +78,18 @@ function render(d) {
 // ---------------------------------------------------------------------
 const GROUPS = { department: "Department", designation: "Designation", market: "Market", manager: "Reporting Manager" };
 function learnerStatus(l) {
+  if (l.dropped_at) return "Dropped Out";
   if (l.pct >= 100) return "Completed";
   const due = l.due ? new Date(`${l.due}T23:59:59`).getTime() : null;
   if (due && due < Date.now()) return "Overdue";
   if (due && due - Date.now() <= 7 * DAY) return "Due Soon";
   return l.started ? "In Progress" : "Not Started";
 }
-const L_PILL = { Completed: "good", Overdue: "crit", "Due Soon": "warn", "In Progress": "prog", "Not Started": "" };
+const L_PILL = { Completed: "good", Overdue: "crit", "Due Soon": "warn", "In Progress": "prog", "Not Started": "", "Dropped Out": "" };
 
 function learnersSection(d) {
   d.learners.forEach((l) => { l.status = learnerStatus(l); });
+  d.learners.sort((a, b) => !!a.dropped_at - !!b.dropped_at);   // drop-outs last
   const opts = (k) => [...new Set(d.learners.map((l) => l[k] || NOT_SET))].sort((a, b) => (a === NOT_SET) - (b === NOT_SET) || a.localeCompare(b));
   const groupSelects = Object.entries(GROUPS).filter(([k]) => opts(k).length > 1 || opts(k)[0] !== NOT_SET)
     .map(([k, label]) => `<select class="select" data-lf="${k}"><option value="">All ${label}s</option>${opts(k).map((v) => `<option>${esc(v)}</option>`).join("")}</select>`).join("");
@@ -123,20 +125,22 @@ function drawLearners(d) {
   const rows = d.learners.filter((l) =>
     (!q || l.name.toLowerCase().includes(q)) && (!f.status || l.status === f.status) &&
     Object.keys(GROUPS).every((k) => !f[k] || (l[k] || NOT_SET) === f[k]));
-  const n = rows.length;
+  // Drop-outs are listed but don't count toward the figures
+  const active = rows.filter((l) => l.status !== "Dropped Out");
+  const n = active.length;
   const count = (s) => rows.filter((l) => l.status === s).length;
-  const scores = rows.map((l) => l.avg_score).filter((v) => v != null);
+  const scores = active.map((l) => l.avg_score).filter((v) => v != null);
   root.querySelector("[data-lcount]").textContent = `${n} of ${plural(d.learners.length, "learner")}`;
   root.querySelector("[data-lkpi]").innerHTML = `
     <div class="kpi-grid">
-      <div class="card kpi"><span class="label">Learners</span><b>${n}</b><span class="muted small">${count("In Progress") + count("Due Soon")} in progress · ${count("Not Started")} not started</span></div>
+      <div class="card kpi"><span class="label">Learners</span><b>${n}</b><span class="muted small">${count("In Progress") + count("Due Soon")} in progress · ${count("Not Started")} not started${count("Dropped Out") ? ` · ${count("Dropped Out")} dropped out` : ""}</span></div>
       <div class="card kpi"><span class="label">Completed</span><b>${count("Completed")} <small>${pct(count("Completed"), n)}%</small></b><span class="muted small">finished every required step</span></div>
-      <div class="card kpi"><span class="label">Average Progress</span><b>${n ? Math.round(rows.reduce((a, l) => a + l.pct, 0) / n) : 0}%</b><span class="muted small">${scores.length ? `average score ${Math.round(scores.reduce((a, b) => a + b, 0) / scores.length)}%` : "no scores yet"}</span></div>
+      <div class="card kpi"><span class="label">Average Progress</span><b>${n ? Math.round(active.reduce((a, l) => a + l.pct, 0) / n) : 0}%</b><span class="muted small">${scores.length ? `average score ${Math.round(scores.reduce((a, b) => a + b, 0) / scores.length)}%` : "no scores yet"}</span></div>
       <div class="card kpi ${count("Overdue") ? "warn" : ""}"><span class="label">Overdue</span><b>${count("Overdue")}</b><span class="muted small">${count("Due Soon")} due within 7 days</span></div>
     </div>`;
   root.querySelector("[data-lrows]").innerHTML = rows.length ? rows.map((l) => `
     <tr><td class="name"><strong>${esc(l.name)}</strong><span>${esc([l.designation, l.market].filter(Boolean).join(" · "))}</span></td>
-      <td><span class="pill ${L_PILL[l.status]}">${l.status}</span></td>
+      <td><span class="pill ${L_PILL[l.status]}">${l.status}</span>${l.drop_reason ? `<div class="muted small">${esc(l.drop_reason)}</div>` : ""}</td>
       <td>${meter(l.pct)} <span class="muted small">${l.done} of ${l.total}</span></td>
       <td>${l.avg_score == null ? "" : `${l.avg_score}%`}</td>
       <td>${fmt(l.due)}</td>

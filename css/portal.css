@@ -1281,3 +1281,8 @@ label.field.fb-inline { flex-direction: row; align-items: center; gap: 8px; }
   .report-page .table-wrap { box-shadow: none; overflow: visible; }
   .report-page { background: #fff; }
 }
+
+/* Learners tab: dropped-out learners */
+td.name .drop-note { margin-top: 6px; font-size: 12px; line-height: 1.5; color: var(--ink-2, inherit); max-width: 260px; white-space: normal; }
+td.name .drop-note .fb-more { border-top: 0; padding-top: 2px; }
+td.name .drop-note .fb-more p { margin: 4px 0 0; }

@@ -982,7 +982,7 @@ function deleteStep(step, reload) {
 async function learnersTab(area, program, reload) {
   const [{ data: enrolled, error }, { data: progress }, { data: steps }] = await Promise.all([
     sb.from("enrollments")
-      .select("id, learner_id, due_date_override, enrolled_at, learner:profiles(full_name, email, is_active, department, designation, market), enrollment_exclusions(step_id)")
+      .select("id, learner_id, due_date_override, enrolled_at, dropped_at, drop_reason, drop_details, learner:profiles(full_name, email, is_active, department, designation, market), enrollment_exclusions(step_id)")
       .eq("program_id", program.id),
     sb.from("v_enrollment_progress").select("enrollment_id, percent_complete, completed_steps, required_steps, last_activity").eq("program_id", program.id),
     sb.from("program_steps").select("*").eq("program_id", program.id).order("position"),
@@ -992,11 +992,13 @@ async function learnersTab(area, program, reload) {
     return;
   }
   const prog = Object.fromEntries((progress ?? []).map((p) => [p.enrollment_id, p]));
-  enrolled.sort((a, b) => a.learner.full_name.localeCompare(b.learner.full_name));
+  // Drop-outs go to the bottom of the list
+  enrolled.sort((a, b) => !!a.dropped_at - !!b.dropped_at || a.learner.full_name.localeCompare(b.learner.full_name));
+  const dropped = enrolled.filter((e) => e.dropped_at).length;
 
   area.innerHTML = `
     <div class="tab-head">
-      <p class="muted">${enrolled.length} learner${enrolled.length === 1 ? "" : "s"} enrolled. To enroll someone new, create their account on the People page first.</p>
+      <p class="muted">${enrolled.length} learner${enrolled.length === 1 ? "" : "s"} enrolled${dropped ? ` (${dropped} dropped out)` : ""}. To enroll someone new, create their account on the People page first.</p>
       <button class="btn primary" data-add>${icons.plus} Enroll Learners</button>
     </div>
     ${enrolled.length ? `
@@ -1008,8 +1010,10 @@ async function learnersTab(area, program, reload) {
             const pct = Math.round(Number(p?.percent_complete ?? 0));
             const due = e.due_date_override ?? program.due_date;
             return `
-              <tr class="${e.learner.is_active ? "" : "inactive"}">
-                <td class="name"><strong>${esc(e.learner.full_name)}</strong><span>${esc(e.learner.email)}</span></td>
+              <tr class="${e.learner.is_active && !e.dropped_at ? "" : "inactive"}">
+                <td class="name"><strong>${esc(e.learner.full_name)}</strong><span>${esc(e.learner.email)}</span>
+                  ${e.dropped_at ? `<div class="drop-note"><span class="pill crit">Dropped Out</span> ${esc(e.drop_reason)} <span class="muted">· ${esc(fmtDate(e.dropped_at))}</span>
+                    ${e.drop_details ? `<details class="fb-more"><summary>Details</summary><p>${esc(e.drop_details)}</p></details>` : ""}</div>` : ""}</td>
                 <td class="name"><strong>${esc(e.learner.department || "–")}</strong><span>${esc([e.learner.designation, e.learner.market].filter(Boolean).join(" · "))}</span></td>
                 <td><div class="meter"><i style="width:${pct}%"></i></div> ${pct}% <span class="muted">(${p?.completed_steps ?? 0}/${p?.required_steps ?? 0})</span>
                   ${e.enrollment_exclusions?.length ? `<div><span class="pill teal">Custom: ${(steps ?? []).length - e.enrollment_exclusions.length} Of ${(steps ?? []).length} Steps</span></div>` : ""}</td>
@@ -1020,6 +1024,7 @@ async function learnersTab(area, program, reload) {
                   <button class="btn sm" data-steps="${e.id}">Customize Steps</button>
                   <a class="btn sm" href="#/preview/${e.learner_id}/${program.id}">View As Learner</a>
                   <button class="btn sm" data-extend="${e.id}">Deadline</button>
+                  <button class="btn sm" data-drop="${e.id}">${e.dropped_at ? "Undo Drop Out" : "Drop Out"}</button>
                   <button class="btn sm ghost icon danger" data-remove="${e.id}" aria-label="Remove from program">${icons.trash}</button>
                 </td>
               </tr>`;
@@ -1033,6 +1038,8 @@ async function learnersTab(area, program, reload) {
     const rem = e.target.closest("[data-remove]");
     const cus = e.target.closest("[data-steps]");
     const sts = e.target.closest("[data-status]");
+    const drp = e.target.closest("[data-drop]");
+    if (drp) dropOut(enrolled.find((x) => x.id === drp.dataset.drop), reload);
     if (sts) stepStatus(enrolled.find((x) => x.id === sts.dataset.status), steps ?? [], reload);
     if (cus) customizeSteps(enrolled.find((x) => x.id === cus.dataset.steps), steps ?? [], reload);
     if (ext) extendDeadline(program, enrolled.find((x) => x.id === ext.dataset.extend), reload);
@@ -1286,6 +1293,55 @@ function extendDeadline(program, enrollment, reload) {
       const { error } = await sb.from("enrollments").update({ due_date_override: f.due.value || null }).eq("id", enrollment.id);
       if (error) throw error;
       toast("Deadline saved.");
+      reload();
+    },
+  });
+}
+
+// Drop out: kept on the program (with progress) but off the learner's home page, reminders and completion figures
+const DROP_REASONS = [
+  "Resigned Or Left The Company",
+  "Moved To Another Role Or Team",
+  "Medical Or Personal Leave",
+  "Workload Or Schedule Conflict",
+  "Did Not Meet Program Requirements",
+  "No Longer Needed For Their Role",
+  "Other",
+];
+
+function dropOut(enrollment, reload) {
+  const name = enrollment.learner.full_name;
+  if (enrollment.dropped_at) {
+    return openModal({
+      title: `Undo Drop Out For ${name}?`,
+      intro: "They go back to the program with the progress they had. The program shows on their home page and reminders start again.",
+      body: "",
+      submitLabel: "Undo Drop Out",
+      onSubmit: async () => {
+        const { error } = await sb.from("enrollments").update({ drop_reason: null, drop_details: null }).eq("id", enrollment.id);
+        if (error) throw error;
+        toast(`${name} is back in the program.`);
+        reload();
+      },
+    });
+  }
+  openModal({
+    title: `Drop Out: ${name}`,
+    intro: "Their progress is kept. The program leaves their home page, reminders stop, and they no longer count toward completion or overdue figures. You can undo this.",
+    body: `
+      <label class="field">Reason
+        <select class="select" name="why" required><option value="">Choose A Reason</option>${DROP_REASONS.map((r) => `<option>${esc(r)}</option>`).join("")}</select></label>
+      <label class="field">Details <span class="hint">(Optional)</span>
+        <textarea class="input prose short" name="details" maxlength="1000" placeholder="e.g. Last working day 28 Nov, confirmed by their manager"></textarea></label>`,
+    submitLabel: "Drop Out",
+    danger: true,
+    onSubmit: async (f) => {
+      const details = f.details.value.trim();
+      if (!f.why.value) throw new Error("Please choose a reason.");
+      if (f.why.value === "Other" && !details) throw new Error("Please add details for “Other”.");
+      const { error } = await sb.from("enrollments").update({ drop_reason: f.why.value, drop_details: details || null }).eq("id", enrollment.id);
+      if (error) throw error;
+      toast(`${name} marked as dropped out.`);
       reload();
     },
   });

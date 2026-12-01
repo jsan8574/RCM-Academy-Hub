@@ -79,7 +79,7 @@ function watchLiveNow(box) {
 async function loadData() {
   const [programs, enrollments, progress, steps, stepProgress, attempts, uploads, threads, exclusions, responses, scaleQs, testEvents, deliveries, sessionRows, credited, stepTimes, standards] = await Promise.all([
     all(() => sb.from("programs").select("id, title, client, program_type, status, start_date, due_date, owner:profiles!programs_owner_id_fkey(full_name)").order("title")),
-    all(() => sb.from("enrollments").select("id, program_id, learner_id, due_date_override, enrolled_at, learner:profiles(full_name, email, is_active, department, designation, market, manager)")),
+    all(() => sb.from("enrollments").select("id, program_id, learner_id, due_date_override, enrolled_at, dropped_at, learner:profiles(full_name, email, is_active, department, designation, market, manager)")),
     all(() => sb.from("v_enrollment_progress").select("*")),
     all(() => sb.from("program_steps").select("id, program_id, position, step_type, title, is_required, passing_score, session_start").order("position")),
     all(() => sb.from("step_progress").select("enrollment_id, step_id, status, score, started_at, completed_at")),
@@ -178,8 +178,12 @@ function compute(d) {
     (!filters.type || p.program_type === filters.type));
   const programById = Object.fromEntries(programs.map((p) => [p.id, p]));
   const matches = (e) => Object.keys(GROUPS).every((k) => !filters[k] || (e.learner[k] || NOT_SET) === filters[k]);
-  const enrollments = d.enrollments.filter((e) => programById[e.program_id] && matches(e));
+  // Drop-outs don't count toward completion or overdue figures, but the hours they trained still count
+  const everyEnrollment = d.enrollments.filter((e) => programById[e.program_id] && matches(e));
+  const enrollments = everyEnrollment.filter((e) => !e.dropped_at);
+  const droppedOut = everyEnrollment.length - enrollments.length;
   const enrollmentById = Object.fromEntries(enrollments.map((e) => [e.id, e]));
+  const anyEnrollmentById = Object.fromEntries(everyEnrollment.map((e) => [e.id, e]));
   const pctByEnrollment = Object.fromEntries(d.progress.map((p) => [p.enrollment_id, p]));
   const steps = d.steps.filter((s) => programById[s.program_id]);
   const stepById = Object.fromEntries(steps.map((s) => [s.id, s]));
@@ -311,7 +315,7 @@ function compute(d) {
   const trainerHours = Object.values(trainerHoursBy).reduce((a, b) => a + b, 0);
   const excluded = new Set(d.exclusions.map((x) => `${x.enrollment_id}|${x.step_id}`));
   const enrolledByProgramEmail = {};
-  for (const e of enrollments) enrolledByProgramEmail[`${e.program_id}|${String(e.learner.email ?? "").toLowerCase()}`] = e;
+  for (const e of everyEnrollment) enrolledByProgramEmail[`${e.program_id}|${String(e.learner.email ?? "").toLowerCase()}`] = e;
   let learnerMinutes = 0;
   const learnersTrained = new Set();
   for (const r of d.sessionRows ?? []) {
@@ -330,8 +334,8 @@ function compute(d) {
   const standardBy = Object.fromEntries((d.standards ?? []).map((x) => [x.id, x.standard_minutes]));
   let selfTracked = 0, selfConfirmed = 0, selfWaiting = 0;
   const selfMinutesBy = {};
-  for (const p of stepProgress) {
-    const s = stepById[p.step_id], e = enrollmentById[p.enrollment_id];
+  for (const p of d.stepProgress) {
+    const s = stepById[p.step_id], e = anyEnrollmentById[p.enrollment_id];
     if (!s || !e || p.status !== "completed" || !inPeriod(p.completed_at) || excluded.has(`${e.id}|${s.id}`)) continue;
     const key = `${e.id}|${s.id}`;
     const lm = learningMinutes({ ...s, standard_minutes: standardBy[s.id] ?? null }, { ...p, credited_minutes: creditedBy[key] ?? null }, activeBy[key] ?? 0);
@@ -373,7 +377,7 @@ function compute(d) {
 
   const kpis = [
     { label: "Live Programs", value: programs.filter((p) => p.status === "live").length, hint: `${programs.length} in view` },
-    { label: "Learners Enrolled", value: new Set(enrollments.map((e) => e.learner_id)).size, hint: `${enrollments.length} enrolment${enrollments.length === 1 ? "" : "s"}` },
+    { label: "Learners Enrolled", value: new Set(enrollments.map((e) => e.learner_id)).size, hint: `${enrollments.length} enrolment${enrollments.length === 1 ? "" : "s"}${droppedOut ? ` · ${droppedOut} dropped out` : ""}` },
     { label: "Average Completion", value: `${learners.length ? Math.round(learners.reduce((a, l) => a + l.pct, 0) / learners.length) : 0}%`, hint: "across all enrolments" },
     { label: "Learners Completed", value: learners.filter((l) => l.status === "Completed").length, hint: `${learnersFinishedInPeriod} finished ${PERIODS[filters.period].toLowerCase()}` },
     { label: "Steps Completed", value: completedInPeriod.length, hint: PERIODS[filters.period] },
@@ -402,6 +406,7 @@ function compute(d) {
     programs: programs.length,
     learners: new Set(enrollments.map((e) => e.learner_id)).size,
     enrolments: enrollments.length,
+    dropped: droppedOut,
     avgPct: learners.length ? Math.round(learners.reduce((a, l) => a + l.pct, 0) / learners.length) : 0,
     finished: count("Completed"),
     finishedInPeriod: learnersFinishedInPeriod,
@@ -776,7 +781,7 @@ function drawDashboard(box, v) {
       <div class="dash-hero-main">
         <span class="eyebrow">${esc(PERIODS[filters.period])} Overview</span>
         <h2>${plural(s.learners, "learner")} across ${plural(s.live, "live program")}</h2>
-        <p>${s.finishedInPeriod ? `${plural(s.finishedInPeriod, "learner")} finished a program ${PERIODS[filters.period].toLowerCase()}. ` : ""}${s.overdue ? `${plural(s.overdue, "learner")} ${s.overdue === 1 ? "is" : "are"} overdue.` : "Nobody is overdue."}</p>
+        <p>${s.finishedInPeriod ? `${plural(s.finishedInPeriod, "learner")} finished a program ${PERIODS[filters.period].toLowerCase()}. ` : ""}${s.overdue ? `${plural(s.overdue, "learner")} ${s.overdue === 1 ? "is" : "are"} overdue.` : "Nobody is overdue."}${s.dropped ? ` ${s.dropped} dropped out (not counted).` : ""}</p>
         <div class="hero-stats">
           <div><b>${s.live}</b><span>Live Programs</span></div>
           <div><b>${s.learners}</b><span>Learners Enrolled</span></div>

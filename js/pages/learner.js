@@ -132,7 +132,8 @@ async function loadEnrollments(programId = null) {
     if (programId) q = q.eq("program_id", programId);
     const { data: rows, error } = await q;
     if (error) throw error;
-    enrollments = rows.filter((e) => e.program && e.program.status !== "draft"); // learners never see drafts
+    // Learners never see drafts, or programs they've dropped out of
+    enrollments = rows.filter((e) => e.program && e.program.status !== "draft" && !e.dropped_at);
   }
 
   const programIds = enrollments.map((e) => e.program_id);
