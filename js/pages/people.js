@@ -153,33 +153,10 @@ function actionsMenu(p, self) {
     </div>`;
 }
 
-document.addEventListener("click", (e) => {
-  if (!e.target.closest(".menu")) document.querySelectorAll(".menu.open").forEach((m) => m.classList.remove("open"));
-});
-
-// The table scrolls, so pin the menu to the window to stop it being cut off
-function placeMenu(button, list) {
-  const r = button.getBoundingClientRect();
-  list.style.right = `${Math.max(8, window.innerWidth - r.right)}px`;
-  const below = r.bottom + 6;
-  const height = list.offsetHeight;
-  list.style.top = `${below + height > window.innerHeight - 8 ? Math.max(8, r.top - 6 - height) : below}px`;
-}
-window.addEventListener("scroll", () => document.querySelectorAll(".menu.open").forEach((m) => m.classList.remove("open")), true);
-
+// The "⋯" menu itself is opened and closed by ui.js
 function onListClick(e, main) {
-  const menuBtn = e.target.closest("[data-menu]");
-  if (menuBtn) {
-    const menu = menuBtn.closest(".menu");
-    const wasOpen = menu.classList.contains("open");
-    document.querySelectorAll(".menu.open").forEach((m) => m.classList.remove("open"));
-    menu.classList.toggle("open", !wasOpen);
-    if (!wasOpen) placeMenu(menuBtn, menu.querySelector(".menu-list"));
-    return;
-  }
   const actBtn = e.target.closest("[data-act]");
   if (!actBtn) return;
-  actBtn.closest(".menu")?.classList.remove("open");
   const person = people.find((p) => p.id === actBtn.dataset.id);
   const actions = {
     create_login: createLogin, reset: resetPassword, details: editDetails, email: changeEmail, role: changeRole,

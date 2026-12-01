@@ -113,6 +113,7 @@ export async function renderPrograms(main, ctx) {
   function newProgram() {
     const { form } = openModal({
       title: "New Program",
+      draft: "program:new",
       intro: "Start with the basics. You can add the learning journey and learners next.",
       body: `
         <label class="field">Title <input class="input" name="title" required></label>

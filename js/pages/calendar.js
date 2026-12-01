@@ -15,7 +15,33 @@ const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
 const pad = (n) => String(n).padStart(2, "0");
 const dayKey = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
-const timeText = (d) => d.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+
+// ---------------------------------------------------------------------
+// Time zone: sessions and step deadlines are placed on the day (and time)
+// in the chosen zone. "US Time" is the client's working day, so a session at
+// 12:00 AM Dec 3 in Manila shows on Dec 2 (11:00 AM Eastern).
+// Program start and due dates are plain dates, so they never move.
+// ---------------------------------------------------------------------
+const US_ZONES = {
+  ET: { tz: "America/New_York", label: "Eastern" },
+  CT: { tz: "America/Chicago", label: "Central" },
+  MT: { tz: "America/Denver", label: "Mountain" },
+  PT: { tz: "America/Los_Angeles", label: "Pacific" },
+};
+const MY_TZ = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+const MY_PLACE = MY_TZ.split("/").pop().replace(/_/g, " ");
+const TZ_KEY = "rcm.calendarZone";
+const readZone = () => { try { return localStorage.getItem(TZ_KEY) || "ET"; } catch { return "ET"; } };
+let zone = readZone();                           // "local" or a US_ZONES key
+const tzOf = (z = zone) => (z === "local" ? MY_TZ : (US_ZONES[z] ?? US_ZONES.ET).tz);
+function keyIn(date, tz) {
+  const parts = Object.fromEntries(new Intl.DateTimeFormat("en-US", { timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit" })
+    .formatToParts(date).map((x) => [x.type, x.value]));
+  return `${parts.year}-${parts.month}-${parts.day}`;
+}
+const timeIn = (d, tz) => d.toLocaleTimeString(undefined, { timeZone: tz, hour: "numeric", minute: "2-digit" });
+const abbr = (d, tz) => new Intl.DateTimeFormat("en-US", { timeZone: tz, timeZoneName: "short" }).formatToParts(d).find((x) => x.type === "timeZoneName")?.value ?? "";
+const whenIn = (d, tz) => d.toLocaleString(undefined, { timeZone: tz, weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 
 export async function renderCalendar(main, ctx) {
   // #/calendar/2026-11 → that month; otherwise this month
@@ -34,6 +60,16 @@ export async function renderCalendar(main, ctx) {
         <button class="btn" data-go="1" aria-label="Next month">›</button>
       </div>
     </header>
+    <div class="cal-zone">
+      <div class="seg seg-sm" role="radiogroup" aria-label="Show times in">
+        <button type="button" role="radio" data-zone="us">US Time</button>
+        <button type="button" role="radio" data-zone="local">My Time · ${esc(MY_PLACE)}</button>
+      </div>
+      <select class="select sm" data-uszone aria-label="US time zone">
+        ${Object.entries(US_ZONES).map(([k, z]) => `<option value="${k}">${z.label}</option>`).join("")}
+      </select>
+      <span class="cal-zone-note muted small" data-zone-note></span>
+    </div>
     <div class="toolbar">
       <h2 class="cal-month">${esc(month.toLocaleDateString(undefined, { month: "long", year: "numeric" }))}</h2>
       <select class="select" data-f="show">
@@ -75,8 +111,13 @@ export async function renderCalendar(main, ctx) {
   if (!clients.includes(filters.client)) filters.client = "";
   for (const k of Object.keys(filters)) main.querySelector(`[data-f="${k}"]`).value = filters[k];
 
-  // Every dated item, keyed by local day
-  const allItems = [];
+  // Every dated item, keyed by its day in the chosen time zone
+  let allItems = [];
+  const build = () => {
+  const tz = tzOf();
+  const other = zone === "local" ? US_ZONES.ET.tz : MY_TZ;          // shown on hover, for comparison
+  const otherName = zone === "local" ? "US Eastern" : `Your time (${MY_PLACE})`;
+  allItems = [];
   for (const p of programs) {
     const open = `#/programs/${p.id}`;
     const base = { program: p.title, client: p.client, status: p.status, pid: p.id };
@@ -86,14 +127,48 @@ export async function renderCalendar(main, ctx) {
       if (s.step_type === "ilt_session" && s.session_start) {
         const a = new Date(s.session_start);
         const b = s.session_end ? new Date(s.session_end) : null;
-        allItems.push({ ...base, kind: "session", day: dayKey(a), sort: a.toISOString(), time: `${timeText(a)}${b ? ` – ${timeText(b)}` : ""}`,
+        allItems.push({ ...base, kind: "session", day: keyIn(a, tz), sort: a.toISOString(), short: timeIn(a, tz),
+          time: `${timeIn(a, tz)}${b ? ` – ${timeIn(b, tz)}` : ""} ${abbr(a, tz)}`,
+          alt: `${otherName}: ${whenIn(a, other)}${b ? ` – ${timeIn(b, other)}` : ""} ${abbr(a, other)}`,
           title: s.title, sub: p.title, href: `${open}/journey` });
       } else if (s.due_at) {
         const d = new Date(s.due_at);
-        allItems.push({ ...base, kind: "stepdue", day: dayKey(d), sort: d.toISOString(), time: timeText(d), title: s.title, sub: `Due · ${p.title}`, href: `${open}/journey` });
+        allItems.push({ ...base, kind: "stepdue", day: keyIn(d, tz), sort: d.toISOString(), short: timeIn(d, tz), time: `${timeIn(d, tz)} ${abbr(d, tz)}`,
+          alt: `${otherName}: ${whenIn(d, other)} ${abbr(d, other)}`, title: s.title, sub: `Due · ${p.title}`, href: `${open}/journey` });
       }
     }
   }
+  };
+
+  // The zone switch: US Time (with its zone) or the viewer's own time
+  const zoneBox = main.querySelector(".cal-zone");
+  const usSel = zoneBox.querySelector("[data-uszone]");
+  const syncZone = () => {
+    const us = zone !== "local";
+    zoneBox.querySelectorAll("[data-zone]").forEach((b) => {
+      const on = (b.dataset.zone === "us") === us;
+      b.classList.toggle("on", on);
+      b.setAttribute("aria-checked", on);
+    });
+    usSel.hidden = !us;
+    if (us) usSel.value = zone;
+    const now = new Date();
+    zoneBox.querySelector("[data-zone-note]").textContent = us
+      ? `Days and times in US ${US_ZONES[zone].label} Time (${abbr(now, tzOf())}). Hover a session to see your time.`
+      : `Days and times in your time (${MY_PLACE}, ${abbr(now, MY_TZ)}). Hover a session to see US Eastern Time.`;
+  };
+  const setZone = (z) => {
+    zone = z;
+    try { localStorage.setItem(TZ_KEY, z); } catch { /* not saved: fine */ }
+    syncZone(); build(); draw();
+  };
+  zoneBox.addEventListener("click", (e) => {
+    const b = e.target.closest("[data-zone]");
+    if (b) setZone(b.dataset.zone === "local" ? "local" : (zone !== "local" ? zone : usSel.value || "ET"));
+  });
+  usSel.addEventListener("change", () => setZone(usSel.value));
+  syncZone();
+  build();
 
   const draw = () => {
     const items = allItems.filter((i) =>
@@ -118,10 +193,10 @@ export async function renderCalendar(main, ctx) {
     main.querySelector(".count").textContent = `${sessions} live session${sessions === 1 ? "" : "s"} this month`;
 
     const chip = (i) => `
-      <a class="cal-item ${KIND[i.kind].cls}" href="${esc(i.href)}"${i.kind === "start" || i.kind === "due" ? ` data-pid="${i.pid}"` : ` title="${esc([i.time, i.title, i.sub].filter(Boolean).join(" · "))}"`}>
-        ${i.time ? `<b>${esc(i.time.split(" – ")[0])}</b> ` : ""}${esc(i.title)}${i.kind === "stepdue" ? "" : `<small>${esc(i.sub)}</small>`}
+      <a class="cal-item ${KIND[i.kind].cls}" href="${esc(i.href)}"${i.kind === "start" || i.kind === "due" ? ` data-pid="${i.pid}"` : ` title="${esc([[i.time, i.title, i.sub].filter(Boolean).join(" · "), i.alt].filter(Boolean).join("\n"))}"`}>
+        ${i.short ? `<b>${esc(i.short)}</b> ` : ""}${esc(i.title)}${i.kind === "stepdue" ? "" : `<small>${esc(i.sub)}</small>`}
       </a>`;
-    const todayKey = dayKey(today);
+    const todayKey = keyIn(new Date(), tzOf());
 
     const grid = `
       <div class="cal-grid" role="grid">
@@ -217,7 +292,7 @@ function dayBlock(k, list, isToday = false) {
         <a class="cal-row ${KIND[i.kind].cls}" href="${esc(i.href)}">
           <i class="cal-dot ${KIND[i.kind].cls}"></i>
           <span class="cal-when">${esc(i.time ?? KIND[i.kind].label)}</span>
-          <span><strong>${esc(i.title)}</strong><small>${esc(i.sub)}</small></span>
+          <span><strong>${esc(i.title)}</strong><small>${esc(i.sub)}${i.alt ? ` · ${esc(i.alt)}` : ""}</small></span>
         </a>`).join("")}
     </section>`;
 }

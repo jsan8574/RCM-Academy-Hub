@@ -1286,3 +1286,73 @@ label.field.fb-inline { flex-direction: row; align-items: center; gap: 8px; }
 td.name .drop-note { margin-top: 6px; font-size: 12px; line-height: 1.5; color: var(--ink-2, inherit); max-width: 260px; white-space: normal; }
 td.name .drop-note .fb-more { border-top: 0; padding-top: 2px; }
 td.name .drop-note .fb-more p { margin: 4px 0 0; }
+
+/* ---------- Pop-up close (✕) ---------- */
+.modal-head { position: relative; padding-right: 52px; }
+.modal-x {
+  position: absolute; top: 12px; right: 12px; width: 32px; height: 32px; display: grid; place-items: center;
+  border: 0; border-radius: 8px; background: transparent; color: var(--ink-3); cursor: pointer;
+  transition: background .15s, color .15s;
+}
+.modal-x svg { width: 18px; height: 18px; }
+.modal-x:hover { background: var(--surface-2); color: var(--navy-800); }
+.modal-x:focus-visible { outline: 2px solid var(--primary); outline-offset: 1px; }
+.draft-note { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.draft-note span { display: inline-flex; align-items: center; gap: 6px; }
+.draft-note svg { width: 15px; height: 15px; flex: none; }
+
+/* ---------- "⋯" option menus ---------- */
+.menu-btn { width: 34px; height: 34px; padding: 0; display: inline-grid; place-items: center; border-radius: 8px; color: var(--ink-2); }
+.menu-btn svg { width: 18px; height: 18px; }
+.menu.open .menu-btn, .menu-btn:hover { background: var(--primary-50); color: var(--primary-600); border-color: transparent; }
+.menu-list { min-width: 210px; }
+.menu-list a, .menu-list button {
+  display: flex; align-items: center; gap: 8px; width: 100%; text-align: left; border: 0; background: none;
+  padding: 9px 12px; border-radius: 7px; cursor: pointer; color: var(--ink); font: inherit; font-size: 13.5px; text-decoration: none;
+}
+.menu-list a:hover, .menu-list button:hover:not(:disabled) { background: var(--primary-50); color: var(--primary-600); }
+.menu-list button:disabled { color: var(--ink-3); opacity: .55; cursor: default; }
+.menu-list .danger { color: var(--crit-ink); }
+.menu-list .danger:hover { background: var(--crit-bg) !important; color: var(--crit-ink) !important; }
+
+/* ---------- Sortable column headings ---------- */
+table.data th.sortable { cursor: pointer; user-select: none; white-space: nowrap; }
+table.data th.sortable::after {
+  content: ""; display: inline-block; width: 0; height: 0; margin-left: 6px; vertical-align: middle;
+  border-left: 4px solid transparent; border-right: 4px solid transparent; border-top: 5px solid currentColor; opacity: 0;
+  transition: opacity .15s, transform .15s;
+}
+table.data th.sortable:hover::after { opacity: .35; }
+table.data th.sort-asc::after { opacity: .9; transform: rotate(180deg); }
+table.data th.sort-desc::after { opacity: .9; }
+table.data th.sort-asc, table.data th.sort-desc { color: var(--primary-600); }
+table.data th.sortable:focus-visible { outline: 2px solid var(--primary); outline-offset: -2px; }
+
+/* Customize Steps & Due Dates */
+.check-row.due-row { cursor: default; flex-wrap: wrap; gap: 8px 16px; }
+.due-row-main { display: flex; align-items: center; gap: 10px; flex: 1 1 260px; min-width: 0; cursor: pointer; }
+.due-row-date { display: grid; gap: 3px; flex: 0 0 220px; }
+.check-row .due-row-date .input.sm { width: 100%; height: auto; padding: 6px 8px; font-size: 13px; accent-color: auto; }
+.due-row-date .input:disabled { opacity: .5; }
+@media (max-width: 600px) { .due-row-date { flex-basis: 100%; padding-left: 26px; } }
+.modal .menu-list, .menu-list { z-index: 60; }
+table.data tr.editing td { background: var(--primary-50); }
+
+/* Calendar: time zone switch */
+.cal-zone { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; margin: 0 0 12px; }
+.cal-zone .select.sm { width: auto; padding: 6px 30px 6px 10px; font-size: 13px; }
+.cal-zone-note { flex: 1 1 240px; }
+
+/* Learning Journey: the title opens the step; options sit behind "⋯" */
+.step-title-btn {
+  display: block; max-width: 100%; padding: 0; border: 0; background: none; text-align: left; cursor: pointer;
+  font: inherit; font-size: 15px; font-weight: 600; color: var(--navy-800); line-height: 1.35;
+}
+.step-title-btn:hover { color: var(--primary-600); text-decoration: underline; text-underline-offset: 3px; }
+.steps.sortable .step-actions { align-self: center; }
+.steps.sortable .step-meta { line-height: 1.5; }
+.menu-list svg { width: 16px; height: 16px; flex: none; color: var(--ink-3); }
+.menu-list a:hover svg, .menu-list button:hover:not(:disabled) svg { color: currentColor; }
+.menu-list .danger svg { color: currentColor; }
+.menu-list hr { border: 0; border-top: 1px solid var(--line); margin: 5px 4px; }
+.draft-note .link-btn { color: var(--primary-600); font-weight: 600; text-decoration: underline; text-underline-offset: 2px; white-space: nowrap; }

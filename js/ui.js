@@ -16,12 +16,15 @@ export function toast(message, kind = "ok") {
 
 // Opens a modal. `body` is trusted HTML (escape user values with esc()).
 // `onSubmit(form)` returns false to keep the modal open; throw to show an error.
-export function openModal({ title, intro = "", body, submitLabel = "Save", danger = false, wide = false, onSubmit, cancelLabel = "Cancel" }) {
+// It closes only with ✕, Cancel or Esc (a click outside doesn't close it, so nothing typed is lost by accident).
+// `draft`: a key to keep what's typed on this device until it's saved, e.g. "step:<program>:new".
+export function openModal({ title, intro = "", body, submitLabel = "Save", danger = false, wide = false, onSubmit, cancelLabel = "Cancel", draft = null }) {
   const backdrop = document.createElement("div");
   backdrop.className = "modal-backdrop";
   backdrop.innerHTML = `
     <form class="modal ${wide ? "wide" : ""}" role="dialog" aria-modal="true" aria-labelledby="modal-title" novalidate>
       <div class="modal-head">
+        <button type="button" class="modal-x" data-close aria-label="Close" title="Close">${icons.x}</button>
         <h2 id="modal-title">${esc(title)}</h2>
         ${intro ? `<p>${intro}</p>` : ""}
       </div>
@@ -42,7 +45,6 @@ export function openModal({ title, intro = "", body, submitLabel = "Save", dange
   const close = () => { backdrop.remove(); document.removeEventListener("keydown", onKey); };
   const onKey = (e) => { if (e.key === "Escape") close(); };
   document.addEventListener("keydown", onKey);
-  backdrop.addEventListener("mousedown", (e) => { if (e.target === backdrop) close(); });
   form.querySelectorAll("[data-close]").forEach((b) => b.addEventListener("click", close));
 
   form.addEventListener("submit", async (e) => {
@@ -52,7 +54,7 @@ export function openModal({ title, intro = "", body, submitLabel = "Save", dange
     if (submitBtn) submitBtn.disabled = true;
     try {
       const keepOpen = (await onSubmit(form)) === false;
-      if (!keepOpen) close();
+      if (!keepOpen) { if (draft) drafts.clear(draft); close(); }
     } catch (err) {
       errorBox.textContent = err.message || "Something went wrong.";
       errorBox.hidden = false;
@@ -61,9 +63,194 @@ export function openModal({ title, intro = "", body, submitLabel = "Save", dange
     }
   });
 
-  setTimeout(() => form.querySelector("input, select, textarea, button[type=submit]")?.focus(), 0);
+  if (draft) drafts.attach(form, draft);
+  setTimeout(() => form.querySelector(".modal-body input, .modal-body select, .modal-body textarea, button[type=submit]")?.focus(), 0);
   return { form, close };
 }
+
+// ---------------------------------------------------------------------
+// Drafts: what's typed in a pop-up is kept on this device until it's saved,
+// so closing it by accident doesn't lose anything. Kept for 14 days.
+// ---------------------------------------------------------------------
+const DRAFT_DAYS = 14;
+const draftFields = (form) => [...form.querySelectorAll(".modal-body [name]")]
+  .filter((el) => el.name !== "password" && el.type !== "file" && el.type !== "hidden");
+export const drafts = {
+  key: (k) => `draft:${k}`,
+  read(k) {
+    try {
+      const d = JSON.parse(localStorage.getItem(this.key(k)) ?? "null");
+      if (d && Date.now() - d.at < DRAFT_DAYS * 864e5) return d;
+      localStorage.removeItem(this.key(k));
+    } catch { /* storage unavailable */ }
+    return null;
+  },
+  clear(k) { try { localStorage.removeItem(this.key(k)); } catch { /* ignore */ } },
+  attach(form, k) {
+    const fields = draftFields(form);
+    const snapshot = () => Object.fromEntries(fields.map((el) => [el.name, el.type === "checkbox" ? el.checked : el.value]));
+    const start = JSON.stringify(snapshot());
+    const saved = this.read(k);
+    if (saved && JSON.stringify(saved.values) !== start) {
+      for (const el of fields) {
+        if (!(el.name in saved.values)) continue;
+        if (el.type === "checkbox") el.checked = !!saved.values[el.name]; else el.value = saved.values[el.name];
+      }
+      fields.forEach((el) => el.dispatchEvent(new Event("change", { bubbles: true })));
+      const note = document.createElement("div");
+      note.className = "notice info draft-note";
+      note.innerHTML = `<span>${icons.clock} Restored what you entered on ${esc(new Date(saved.at).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }))}.</span>
+        <button type="button" class="link-btn" data-draft-reset>Start Over</button>`;
+      form.querySelector(".form-error").after(note);
+      note.querySelector("[data-draft-reset]").addEventListener("click", () => {
+        this.clear(k);
+        const blank = JSON.parse(start);
+        for (const el of fields) { if (el.type === "checkbox") el.checked = !!blank[el.name]; else el.value = blank[el.name]; }
+        fields.forEach((el) => el.dispatchEvent(new Event("change", { bubbles: true })));
+        note.remove();
+      });
+    }
+    let timer;
+    const save = () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        const values = snapshot();
+        try {
+          if (JSON.stringify(values) === start) localStorage.removeItem(this.key(k));
+          else localStorage.setItem(this.key(k), JSON.stringify({ at: Date.now(), values }));
+        } catch { /* storage full or blocked: nothing to do */ }
+      }, 300);
+    };
+    form.addEventListener("input", save);
+    form.addEventListener("change", save);
+  },
+};
+
+// ---------------------------------------------------------------------
+// "⋯" action menus. Items keep their own data- attributes, so a page's
+// existing click handlers work unchanged.
+// items: [{ label, attrs: 'data-x="1"', href, danger, disabled, divider }]
+// ---------------------------------------------------------------------
+export function actionMenu(items, label = "More actions") {
+  const list = items.filter(Boolean).map((it) => {
+    if (it.divider) return "<hr>";
+    const cls = it.danger ? "danger" : "";
+    return it.href
+      ? `<a class="${cls}" href="${esc(it.href)}" role="menuitem">${it.label}</a>`
+      : `<button type="button" class="${cls}" role="menuitem" ${it.attrs ?? ""} ${it.disabled ? "disabled" : ""}>${it.label}</button>`;
+  }).join("");
+  return `<div class="menu"><button type="button" class="btn sm ghost icon menu-btn" data-menu aria-haspopup="true" aria-label="${esc(label)}" title="Options">${icons.dots}</button><div class="menu-list" role="menu">${list}</div></div>`;
+}
+
+const closeMenus = (except) => document.querySelectorAll(".menu.open").forEach((m) => { if (m !== except) m.classList.remove("open"); });
+// The page may scroll inside a table, so the list is pinned to the window next to its button
+function placeMenu(button, list) {
+  const r = button.getBoundingClientRect();
+  list.style.right = `${Math.max(8, window.innerWidth - r.right)}px`;
+  const below = r.bottom + 6;
+  const height = list.offsetHeight;
+  list.style.top = `${below + height > window.innerHeight - 8 ? Math.max(8, r.top - 6 - height) : below}px`;
+}
+document.addEventListener("click", (e) => {
+  const btn = e.target.closest("[data-menu]");
+  if (btn) {
+    e.preventDefault();
+    const menu = btn.closest(".menu");
+    closeMenus(menu);
+    menu.classList.toggle("open");
+    if (menu.classList.contains("open")) placeMenu(btn, menu.querySelector(".menu-list"));
+    return;
+  }
+  // Picking an item (or clicking anywhere else) closes the menu; the item's own handler still runs
+  closeMenus(e.target.closest(".menu-list") ? null : e.target.closest(".menu"));
+});
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeMenus(); });
+window.addEventListener("scroll", () => closeMenus(), true);
+window.addEventListener("resize", () => closeMenus());
+
+// ---------------------------------------------------------------------
+// Sortable tables: click a column heading to sort (again to reverse).
+// Works on every table.data; the choice is remembered while you stay on the page.
+// A cell can give its own sort value with data-sort="...".
+// ---------------------------------------------------------------------
+const sortMemory = new Map();
+const MONTHS = /\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\b/i;
+function sortValue(td) {
+  if (!td) return { t: 2, v: "" };
+  if (td.dataset.sort != null) {
+    const n = Number(td.dataset.sort);
+    return td.dataset.sort !== "" && !Number.isNaN(n) ? { t: 0, v: n } : { t: 1, v: td.dataset.sort.toLowerCase() };
+  }
+  const text = (td.querySelector("strong")?.textContent ?? td.textContent).replace(/\s+/g, " ").trim();
+  if (!text || text === "–" || text === "—") return { t: 2, v: "" };          // blanks always last
+  const num = /^[−-]?[\d,]*\.?\d+\s*(%|h|hrs?|min|pts?)?(\s|$|\(|\/)/i.exec(text);
+  if (num) return { t: 0, v: Number(num[0].replace(/[^\d.−-]/g, "").replace("−", "-")) };
+  if (MONTHS.test(text) || /^\d{4}-\d{2}-\d{2}/.test(text)) {
+    const d = looseDate(text);
+    if (!Number.isNaN(d)) return { t: 0, v: d };
+  }
+  return { t: 1, v: text.toLowerCase() };
+}
+// "Dec 31, 2026", "31 Dec 2026, 10:00 AM", "Dec 31 Extended"… → a time to compare
+function looseDate(text) {
+  const t = text.replace(/(\d)(st|nd|rd|th)\b/g, "$1");
+  const whole = Date.parse(t);
+  if (!Number.isNaN(whole)) return whole;
+  const m = t.match(/(\d{1,2}\s+[a-z]{3,}\.?,?\s+\d{4}|[a-z]{3,}\.?\s+\d{1,2},?\s+\d{4})(,?\s+\d{1,2}:\d{2}\s*(am|pm)?)?/i)
+    ?? t.match(/[a-z]{3,}\.?\s+\d{1,2}\b|\b\d{1,2}\s+[a-z]{3,}/i);
+  return m ? Date.parse(m[0].replace(/,(?=\s+\d{1,2}:)/, "")) : NaN;
+}
+const sortKey = (table) => `${location.hash.split("?")[0]}|${[...table.tHead.rows[0].cells].map((c) => c.textContent.trim()).join("|")}`;
+const sortable = (table) => table.tHead?.rows.length && table.tBodies.length === 1 && !table.hasAttribute("data-nosort") &&
+  ![...table.tBodies[0].rows].some((r) => r.querySelector("td[colspan]")) && table.tBodies[0].rows.length > 1;
+function sortTable(table, col, dir) {
+  const body = table.tBodies[0];
+  const rows = [...body.rows].map((tr, i) => ({ tr, i, s: sortValue(tr.cells[col]) }));
+  rows.sort((a, b) => {
+    if (a.s.t === 2 || b.s.t === 2) return a.s.t === b.s.t ? a.i - b.i : a.s.t === 2 ? 1 : -1;
+    if (a.s.t !== b.s.t) return (a.s.t - b.s.t) * dir;
+    const c = a.s.t === 0 ? a.s.v - b.s.v : a.s.v.localeCompare(b.s.v, undefined, { numeric: true });
+    return (c || a.i - b.i) * dir;
+  });
+  rows.forEach((r) => { r.tr.dataset.sorted = "1"; body.append(r.tr); });
+  [...table.tHead.rows[0].cells].forEach((th, i) => {
+    th.classList.toggle("sort-asc", i === col && dir === 1);
+    th.classList.toggle("sort-desc", i === col && dir === -1);
+    if (th.classList.contains("sortable")) th.setAttribute("aria-sort", i === col ? (dir === 1 ? "ascending" : "descending") : "none");
+  });
+}
+function prepareTables(root = document) {
+  for (const table of root.querySelectorAll("table.data")) {
+    if (!sortable(table)) continue;
+    for (const th of table.tHead.rows[0].cells) {
+      if (th.textContent.trim() && !th.classList.contains("no-sort")) { th.classList.add("sortable"); th.tabIndex = 0; }
+    }
+    const saved = sortMemory.get(sortKey(table));
+    if (saved && [...table.tBodies[0].rows].some((r) => !r.dataset.sorted)) sortTable(table, saved.col, saved.dir);
+  }
+}
+function onSortClick(e) {
+  const th = e.target.closest("table.data th.sortable");
+  if (!th || (e.type === "keydown" && e.key !== "Enter" && e.key !== " ")) return;
+  if (e.type === "keydown") e.preventDefault();
+  const table = th.closest("table");
+  if (!sortable(table)) return;
+  const col = th.cellIndex;
+  const prev = sortMemory.get(sortKey(table));
+  // Text columns start A→Z; numbers and dates start with the highest / most recent
+  const first = sortValue([...table.tBodies[0].rows].map((r) => r.cells[col]).find((td) => sortValue(td).t !== 2)).t === 0 ? -1 : 1;
+  const dir = prev?.col === col ? -prev.dir : first;
+  sortMemory.set(sortKey(table), { col, dir });
+  sortTable(table, col, dir);
+}
+document.addEventListener("click", onSortClick);
+document.addEventListener("keydown", onSortClick);
+let sortQueued = false;
+new MutationObserver(() => {
+  if (sortQueued) return;
+  sortQueued = true;
+  setTimeout(() => { sortQueued = false; prepareTables(); }, 0);
+}).observe(document.documentElement, { childList: true, subtree: true });
 
 // Readable temporary password, e.g. "Kp7m-Qx4t-Rw9z" (no 0/O or 1/l/I)
 export function generatePassword() {
@@ -221,6 +408,8 @@ export const icons = {
   dots: '<svg viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></svg>',
   programs: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M8 13h8M8 16.5h5"/></svg>',
   back: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg>',
+  edit: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h4L19 9a2.8 2.8 0 0 0-4-4L4 16v4z"/><path d="M13.5 6.5l4 4"/></svg>',
+  x: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>',
   up: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 15l6-6 6 6"/></svg>',
   down: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg>',
   trash: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg>',

@@ -1,7 +1,7 @@
 // One program: Details · Welcome & reading · Learning journey · Learners, plus status changes.
 import { sb } from "../supabase.js";
 import { brand, team,
-  esc, toast, openModal, icons, stepIcon, statusPill, fmtDate, fmtDateTime, toLocalInput, fromLocalInput,
+  esc, toast, openModal, actionMenu, icons, stepIcon, statusPill, fmtDate, fmtDateTime, toLocalInput, fromLocalInput,
   PROGRAM_TYPE, TRAINING_TYPE, isProject, PROGRAM_STATUS, STEP_TYPE, LIBS, loadScript, downloadBlob, safeName, learningMinutes,
 } from "../ui.js";
 import { loadWindowHosts, canTrack } from "../module-window.js";
@@ -654,6 +654,7 @@ async function journeyTab(area, program, reload) {
     if (btn.dataset.act === "results") location.hash = `#/programs/${program.id}/results/${step.id}`;
     if (btn.dataset.act === "attendance") markAttendance(program, step, reload);
     if (btn.dataset.act === "delete") deleteStep(step, reload);
+    if (btn.dataset.act === "duplicate") duplicateStep(step, reload);
     if (btn.dataset.act === "up" || btn.dataset.act === "down") {
       const j = btn.dataset.act === "up" ? i - 1 : i + 1;
       btn.disabled = true;
@@ -742,19 +743,23 @@ function stepCard(s, i, total) {
       <div class="step-icon">${stepIcon(s.step_type)}</div>
       <div class="step-body">
         <div class="step-type">${esc(STEP_TYPE[s.step_type].short)}</div>
-        <strong>${esc(s.title)}</strong>
+        <button type="button" class="step-title-btn" data-act="edit" data-i="${i}" title="Edit step">${esc(s.title)}</button>
         <div class="step-meta">${meta.join(" · ")}</div>
         ${flags.length ? `<div class="step-flags">${flags.join("")}</div>` : ""}
       </div>
       <div class="step-actions">
-        ${["assessment", "survey"].includes(s.step_type) ? `
-          <button class="btn sm primary" data-act="form" data-i="${i}">Build</button>
-          <button class="btn sm" data-act="results" data-i="${i}">${s.step_type === "assessment" ? "Results" : "Responses"}</button>` : ""}
-        ${s.step_type === "ilt_session" ? `<button class="btn sm" data-act="attendance" data-i="${i}">Attendance</button>` : ""}
-        <button class="btn sm" data-act="edit" data-i="${i}">Edit</button>
-        <button class="btn sm ghost icon" data-act="up" data-i="${i}" ${i === 0 ? "disabled" : ""} aria-label="Move up">${icons.up}</button>
-        <button class="btn sm ghost icon" data-act="down" data-i="${i}" ${i === total - 1 ? "disabled" : ""} aria-label="Move down">${icons.down}</button>
-        <button class="btn sm ghost icon danger" data-act="delete" data-i="${i}" aria-label="Delete step">${icons.trash}</button>
+        ${actionMenu([
+          ["assessment", "survey"].includes(s.step_type) && { label: `${icons.assessment} Build Questions`, attrs: `data-act="form" data-i="${i}"` },
+          ["assessment", "survey"].includes(s.step_type) && { label: `${icons.dashboard} ${s.step_type === "assessment" ? "Results" : "Responses"}`, attrs: `data-act="results" data-i="${i}"` },
+          s.step_type === "ilt_session" && { label: `${icons.check} Attendance`, attrs: `data-act="attendance" data-i="${i}"` },
+          { label: `${icons.edit} Edit Step`, attrs: `data-act="edit" data-i="${i}"` },
+          { label: `${icons.copy} Duplicate`, attrs: `data-act="duplicate" data-i="${i}"` },
+          { divider: true },
+          { label: `${icons.up} Move Up`, attrs: `data-act="up" data-i="${i}"`, disabled: i === 0 },
+          { label: `${icons.down} Move Down`, attrs: `data-act="down" data-i="${i}"`, disabled: i === total - 1 },
+          { divider: true },
+          { label: `${icons.trash} Delete Step`, attrs: `data-act="delete" data-i="${i}"`, danger: true },
+        ], `Options for ${s.title}`)}
       </div>
     </li>`;
 }
@@ -764,6 +769,7 @@ function editStep(program, step, steps, reload) {
   const { form } = openModal({
     title: step ? "Edit Step" : "Add Step",
     wide: true,
+    draft: `step:${program.id}:${step?.id ?? "new"}`,
     body: `
       <div class="two">
         <label class="field">Step Type
@@ -960,6 +966,16 @@ async function markAttendance(program, step, reload) {
   count();
 }
 
+// A copy of the step (with its link, sections, questions and answers) right after it, titled "(Copy)"
+async function duplicateStep(step, reload) {
+  const { data, error } = await sb.rpc("duplicate_step", { p_step: step.id });
+  if (error) return toast(error.message, "err");
+  toast(`“${step.title} (Copy)” added below the original.`);
+  await reload();
+  // Open the copy straight away so its title and dates can be changed
+  requestAnimationFrame(() => document.querySelector(`.step[data-id="${data}"]`)?.scrollIntoView({ block: "center", behavior: "smooth" }));
+}
+
 function deleteStep(step, reload) {
   openModal({
     title: `Delete “${step.title}”?`,
@@ -982,7 +998,7 @@ function deleteStep(step, reload) {
 async function learnersTab(area, program, reload) {
   const [{ data: enrolled, error }, { data: progress }, { data: steps }] = await Promise.all([
     sb.from("enrollments")
-      .select("id, learner_id, due_date_override, enrolled_at, dropped_at, drop_reason, drop_details, learner:profiles(full_name, email, is_active, department, designation, market), enrollment_exclusions(step_id)")
+      .select("id, learner_id, due_date_override, enrolled_at, dropped_at, drop_reason, drop_details, learner:profiles(full_name, email, is_active, department, designation, market), enrollment_exclusions(step_id), enrollment_step_dates(step_id)")
       .eq("program_id", program.id),
     sb.from("v_enrollment_progress").select("enrollment_id, percent_complete, completed_steps, required_steps, last_activity").eq("program_id", program.id),
     sb.from("program_steps").select("*").eq("program_id", program.id).order("position"),
@@ -1016,17 +1032,19 @@ async function learnersTab(area, program, reload) {
                     ${e.drop_details ? `<details class="fb-more"><summary>Details</summary><p>${esc(e.drop_details)}</p></details>` : ""}</div>` : ""}</td>
                 <td class="name"><strong>${esc(e.learner.department || "–")}</strong><span>${esc([e.learner.designation, e.learner.market].filter(Boolean).join(" · "))}</span></td>
                 <td><div class="meter"><i style="width:${pct}%"></i></div> ${pct}% <span class="muted">(${p?.completed_steps ?? 0}/${p?.required_steps ?? 0})</span>
-                  ${e.enrollment_exclusions?.length ? `<div><span class="pill teal">Custom: ${(steps ?? []).length - e.enrollment_exclusions.length} Of ${(steps ?? []).length} Steps</span></div>` : ""}</td>
+                  ${e.enrollment_exclusions?.length ? `<div><span class="pill teal">Custom: ${(steps ?? []).length - e.enrollment_exclusions.length} Of ${(steps ?? []).length} Steps</span></div>` : ""}
+                  ${e.enrollment_step_dates?.length ? `<div><span class="pill warn">${icons.calendar} Own Due Date${e.enrollment_step_dates.length === 1 ? "" : "s"}: ${e.enrollment_step_dates.length} Step${e.enrollment_step_dates.length === 1 ? "" : "s"}</span></div>` : ""}</td>
                 <td>${due ? esc(fmtDate(due)) : '<span class="muted">–</span>'} ${e.due_date_override ? '<span class="pill warn">Extended</span>' : ""}</td>
                 <td>${p?.last_activity ? esc(fmtDate(p.last_activity)) : ""}</td>
-                <td class="actions">
-                  <button class="btn sm" data-status="${e.id}">Step Status</button>
-                  <button class="btn sm" data-steps="${e.id}">Customize Steps</button>
-                  <a class="btn sm" href="#/preview/${e.learner_id}/${program.id}">View As Learner</a>
-                  <button class="btn sm" data-extend="${e.id}">Deadline</button>
-                  <button class="btn sm" data-drop="${e.id}">${e.dropped_at ? "Undo Drop Out" : "Drop Out"}</button>
-                  <button class="btn sm ghost icon danger" data-remove="${e.id}" aria-label="Remove from program">${icons.trash}</button>
-                </td>
+                <td class="actions">${actionMenu([
+                  { label: `${icons.check} Step Status`, attrs: `data-status="${e.id}"` },
+                  { label: `${icons.route} Customize Steps & Due Dates`, attrs: `data-steps="${e.id}"` },
+                  { label: `${icons.eye} View As Learner`, href: `#/preview/${e.learner_id}/${program.id}` },
+                  { label: `${icons.calendar} Program Deadline`, attrs: `data-extend="${e.id}"` },
+                  { divider: true },
+                  { label: `${icons.flag} ${e.dropped_at ? "Undo Drop Out" : "Drop Out"}`, attrs: `data-drop="${e.id}"` },
+                  { label: `${icons.trash} Remove From Program`, attrs: `data-remove="${e.id}"`, danger: true },
+                ], `Options for ${e.learner.full_name}`)}</td>
               </tr>`;
           }).join("")}</tbody>
         </table>
@@ -1181,11 +1199,17 @@ function setStepStatus(enrollment, steps, step, completed, reload) {
 
 // Choose which steps one learner must do (e.g. 1 of 3 modules). Removed steps
 // are hidden from them and don't count toward their completion.
-function customizeSteps(enrollment, steps, reload) {
+// Steps a learner can be given their own due date for
+const HAS_DUE = new Set(["module", "assessment", "survey", "upload"]);
+
+async function customizeSteps(enrollment, steps, reload) {
   const removed = new Set((enrollment.enrollment_exclusions ?? []).map((x) => x.step_id));
+  const { data: dates, error: dErr } = await sb.from("enrollment_step_dates").select("step_id, due_at").eq("enrollment_id", enrollment.id);
+  if (dErr) return toast(dErr.message, "err");
+  const ownDue = Object.fromEntries((dates ?? []).map((d) => [d.step_id, d.due_at]));
   const { form } = openModal({
-    title: `Customize Steps: ${enrollment.learner.full_name}`,
-    intro: "Untick any step this learner doesn't need. They won't see it, and it won't count toward their completion. They stay in the program.",
+    title: `Customize Steps & Due Dates: ${enrollment.learner.full_name}`,
+    intro: "Untick any step this learner doesn't need: they won't see it, and it won't count toward their completion. To give them more time on a step, set their own due date. Everyone else keeps the usual date.",
     wide: true,
     body: steps.length ? `
       <div class="toolbar" style="margin:0">
@@ -1194,18 +1218,27 @@ function customizeSteps(enrollment, steps, reload) {
       </div>
       <div class="checklist">
         ${steps.map((s) => `
-          <label class="check-row">
-            <input type="checkbox" value="${s.id}" ${removed.has(s.id) ? "" : "checked"}>
-            <span class="step-icon mini">${stepIcon(s.step_type)}</span>
-            <span><strong>${s.position}. ${esc(s.title)}</strong><span class="muted">${esc(STEP_TYPE[s.step_type].short)}${s.is_required ? "" : " · Optional"}</span></span>
-          </label>`).join("")}
+          <div class="check-row due-row">
+            <label class="due-row-main">
+              <input type="checkbox" value="${s.id}" ${removed.has(s.id) ? "" : "checked"}>
+              <span class="step-icon mini">${stepIcon(s.step_type)}</span>
+              <span><strong>${s.position}. ${esc(s.title)}</strong><span class="muted">${esc(STEP_TYPE[s.step_type].short)}${s.is_required ? "" : " · Optional"}</span></span>
+            </label>
+            ${HAS_DUE.has(s.step_type) ? `
+              <label class="due-row-date">
+                <span class="muted small">Their Due Date</span>
+                <input class="input sm" type="datetime-local" data-due="${s.id}" value="${toLocalInput(ownDue[s.id] ?? "")}" aria-label="Due date for ${esc(s.title)}">
+                <span class="muted small">${s.due_at ? `Usual: ${esc(fmtDateTime(s.due_at))}` : "Usually no due date"}</span>
+                ${s.close_at ? `<span class="small" style="color:var(--warn-ink)">Closes for everyone ${esc(fmtDateTime(s.close_at))}</span>` : ""}
+              </label>` : ""}
+          </div>`).join("")}
       </div>
       <p class="muted small" style="margin:0">Any progress already made on a removed step is kept, and comes back if you add the step again.</p>`
       : '<div class="empty"><div><strong>No Steps Yet</strong>Add steps on the Learning Journey tab first.</div></div>',
     submitLabel: steps.length ? "Save Steps" : "",
     cancelLabel: steps.length ? "Cancel" : "Close",
     onSubmit: async (f) => {
-      const keep = new Set([...f.querySelectorAll(".checklist input:checked")].map((c) => c.value));
+      const keep = new Set([...f.querySelectorAll(".checklist input[type=checkbox]:checked")].map((c) => c.value));
       if (!keep.size) throw new Error("Keep at least one step. To take someone out of the program, use the bin button instead.");
       const nowRemoved = steps.filter((s) => !keep.has(s.id)).map((s) => s.id);
       const add = nowRemoved.filter((id) => !removed.has(id));
@@ -1218,13 +1251,35 @@ function customizeSteps(enrollment, steps, reload) {
         const { error } = await sb.from("enrollment_exclusions").delete().eq("enrollment_id", enrollment.id).in("step_id", back);
         if (error) throw error;
       }
-      toast(nowRemoved.length ? `${enrollment.learner.full_name} now has ${keep.size} of ${steps.length} steps.` : `${enrollment.learner.full_name} has every step.`);
+      // Their own due dates: a date that's empty or the same as everyone's is removed
+      const setDates = [], clearDates = [];
+      for (const inp of f.querySelectorAll("[data-due]")) {
+        const step = steps.find((x) => x.id === inp.dataset.due);
+        const v = fromLocalInput(inp.value);
+        const same = v && step.due_at && new Date(v).getTime() === new Date(step.due_at).getTime();
+        if (v && !same) { if (!ownDue[step.id] || new Date(ownDue[step.id]).getTime() !== new Date(v).getTime()) setDates.push({ enrollment_id: enrollment.id, step_id: step.id, due_at: v }); }
+        else if (ownDue[step.id]) clearDates.push(step.id);
+      }
+      if (setDates.length) {
+        const { error } = await sb.from("enrollment_step_dates").upsert(setDates, { onConflict: "enrollment_id,step_id" });
+        if (error) throw error;
+      }
+      if (clearDates.length) {
+        const { error } = await sb.from("enrollment_step_dates").delete().eq("enrollment_id", enrollment.id).in("step_id", clearDates);
+        if (error) throw error;
+      }
+      const dateNote = setDates.length || clearDates.length ? ` Due dates updated.` : "";
+      toast((nowRemoved.length ? `${enrollment.learner.full_name} now has ${keep.size} of ${steps.length} steps.` : `${enrollment.learner.full_name} has every step.`) + dateNote);
       reload();
     },
   });
   if (!steps.length) return;
-  const boxes = [...form.querySelectorAll(".checklist input")];
-  const count = () => { form.querySelector("[data-picked]").textContent = `${boxes.filter((b) => b.checked).length} of ${boxes.length} steps`; };
+  const boxes = [...form.querySelectorAll(".checklist input[type=checkbox]")];
+  const count = () => {
+    form.querySelector("[data-picked]").textContent = `${boxes.filter((b) => b.checked).length} of ${boxes.length} steps`;
+    // A removed step's date can't be set
+    boxes.forEach((b) => { const d = form.querySelector(`[data-due="${b.value}"]`); if (d) d.disabled = !b.checked; });
+  };
   form.querySelector("[data-all]").addEventListener("change", (e) => { boxes.forEach((b) => { b.checked = e.target.checked; }); count(); });
   form.querySelector(".checklist").addEventListener("change", count);
   count();

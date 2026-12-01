@@ -1,7 +1,7 @@
 // Program → Tasks: the Technical Training team's deliverables for one program,
 // who owns each, due dates counted from the session date, status, and time spent.
 import { sb } from "../supabase.js";
-import { brand, team as teamName, esc, toast, openModal, icons } from "../ui.js";
+import { brand, team as teamName, esc, toast, openModal, actionMenu, icons } from "../ui.js";
 
 export const TASK_STATUS = ["Not Started", "In Progress", "Done", "Blocked", "N/A"];
 export const TASK_CATS = ["Logistics", "Communications", "Content", "Assessment", "Delivery", "Evaluation", "Reporting", "Recognition", "Other"];
@@ -256,6 +256,7 @@ function editTask(program, task, team, redraw) {
   const t = task ?? { category: "Other", status: "Not Started" };
   const { form } = openModal({
     title: task ? "Edit Task" : "Add Task",
+    draft: `task:${program.id}:${task?.id ?? "new"}`,
     body: `
       <label class="field">Task <input class="input" name="title" maxlength="300" value="${esc(t.title ?? "")}" placeholder="e.g. Book training room for Day 2"></label>
       <div class="two">
@@ -338,25 +339,65 @@ export async function openTimeLog(task, program, team, onChange) {
           <td style="white-space:nowrap">${esc(fmtDay(e.start_date))}${e.end_date !== e.start_date ? ` – ${esc(fmtDay(e.end_date))}` : ""}</td>
           <td>${fmtH(e.hours_per_day)}</td><td>${e.working_days}${e.include_weekends ? ' <span class="muted small">incl. weekends</span>' : ""}</td>
           <td><b>${fmtH(e.total_hours)}</b></td><td>${esc(e.notes ?? "")}</td>
-          <td class="actions"><button type="button" class="btn sm ghost danger" data-del="${e.id}">Delete</button></td></tr>`).join("")}</tbody></table></div>`
+          <td class="actions">${actionMenu([
+            { label: `${icons.edit} Edit`, attrs: `data-edit="${e.id}"` },
+            { label: `${icons.trash} Delete`, attrs: `data-del="${e.id}"`, danger: true },
+          ], "Options for this time entry")}</td></tr>`).join("")}</tbody></table></div>`
         : '<p class="muted" style="margin:0">No time logged yet.</p>'}`,
     submitLabel: "Add Time",
     cancelLabel: "Done",
     onSubmit: async (f) => {
       const c = calc();
       if (!c) throw new Error("Please fix the dates and hours first.");
-      const { error } = await sb.from("task_time").insert({
-        task_id: task.id, program_id: program.id, person_id: f.person.value, start_date: c.from, end_date: c.to,
+      const row = {
+        person_id: f.person.value, start_date: c.from, end_date: c.to,
         hours_per_day: c.hours, include_weekends: f.weekends.checked, working_days: c.days.length,
         total_hours: Math.round(c.days.length * c.hours * 100) / 100, notes: f.notes.value.trim() || null,
-      });
+      };
+      const { error } = editing
+        ? await sb.from("task_time").update(row).eq("id", editing.id)
+        : await sb.from("task_time").insert({ ...row, task_id: task.id, program_id: program.id });
       if (error) throw error;
-      toast(`${fmtH(c.days.length * c.hours)} logged for ${name[f.person.value] ?? "the team"}.`);
+      toast(editing ? "Time entry updated." : `${fmtH(c.days.length * c.hours)} logged for ${name[f.person.value] ?? "the team"}.`);
       onChange?.();
       setTimeout(() => openTimeLog(task, program, team, onChange), 0);
     },
   });
   const sum = form.querySelector("[data-sum]");
+  const submitBtn = form.querySelector("[type=submit]");
+  // Editing an entry: its details go into the form above, and Add Time becomes Save Changes
+  let editing = null;
+  const banner = document.createElement("div");
+  banner.className = "notice info draft-note";
+  banner.hidden = true;
+  form.querySelector(".form-error").after(banner);
+  function startEdit(entry) {
+    editing = entry;
+    form.person.value = entry.person_id;
+    form.hours.value = entry.hours_per_day;
+    form.from.value = entry.start_date;
+    form.to.value = entry.end_date;
+    form.notes.value = entry.notes ?? "";
+    form.weekends.checked = !!entry.include_weekends;
+    submitBtn.textContent = "Save Changes";
+    banner.innerHTML = `<span>${icons.edit} Editing ${esc(name[entry.person_id] ?? "an entry")}'s time: ${esc(fmtDay(entry.start_date))}${entry.end_date !== entry.start_date ? ` – ${esc(fmtDay(entry.end_date))}` : ""}</span><button type="button" class="link-btn" data-stop-edit>Cancel Edit</button>`;
+    banner.hidden = false;
+    banner.querySelector("[data-stop-edit]").addEventListener("click", stopEdit);
+    form.querySelectorAll("tr.editing").forEach((tr) => tr.classList.remove("editing"));
+    form.querySelector(`[data-edit="${entry.id}"]`)?.closest("tr")?.classList.add("editing");
+    calc();
+    form.scrollTo({ top: 0, behavior: "smooth" });
+    form.hours.focus();
+  }
+  function stopEdit() {
+    editing = null;
+    form.person.value = who ?? form.person.value;
+    form.hours.value = 1; form.from.value = today(); form.to.value = today(); form.notes.value = ""; form.weekends.checked = false;
+    submitBtn.textContent = "Add Time";
+    banner.hidden = true;
+    form.querySelectorAll("tr.editing").forEach((tr) => tr.classList.remove("editing"));
+    calc();
+  }
   function calc() {
     const from = form.from.value, to = form.to.value || from, hours = Number(form.hours.value);
     if (!from || to < from) { sum.innerHTML = '<span style="color:var(--crit-ink)">The "To" date must be on or after "From".</span>'; return null; }
@@ -370,6 +411,8 @@ export async function openTimeLog(task, program, team, onChange) {
   form.addEventListener("change", calc);
   calc();
   form.addEventListener("click", (e) => {
+    const ed = e.target.closest("[data-edit]");
+    if (ed) return startEdit(entries.find((x) => x.id === ed.dataset.edit));
     const del = e.target.closest("[data-del]");
     if (!del) return;
     del.disabled = true;

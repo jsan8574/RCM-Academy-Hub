@@ -141,7 +141,7 @@ async function loadEnrollments(programId = null) {
   if (!programIds.length) return [];
 
   const none = Promise.resolve({ data: [] });
-  const [{ data: steps }, { data: progress }, { data: uploads }, { data: exclusions }] = await Promise.all([
+  const [{ data: steps }, { data: progress }, { data: uploads }, { data: exclusions }, { data: ownDates }] = await Promise.all([
     sb.from("program_steps").select("*").in("program_id", programIds).order("position"),
     enrollmentIds.length ? sb.from("step_progress").select("*").in("enrollment_id", enrollmentIds) : none,
     enrollmentIds.length
@@ -149,6 +149,8 @@ async function loadEnrollments(programId = null) {
       : none,
     // Steps Trainer removed for this learner
     enrollmentIds.length ? sb.from("enrollment_exclusions").select("enrollment_id, step_id").in("enrollment_id", enrollmentIds) : none,
+    // The learner's own due dates (given by Trainer), before update 27 there are none
+    enrollmentIds.length ? sb.from("enrollment_step_dates").select("enrollment_id, step_id, due_at").in("enrollment_id", enrollmentIds).then((r) => (r.error ? { data: [] } : r)) : none,
   ]);
   const stepIds = (steps ?? []).map((s) => s.id);
   // Only links for steps that are open come back (the database hides the rest)
@@ -163,7 +165,9 @@ async function loadEnrollments(programId = null) {
 
   return enrollments.map((e) => {
     const removed = new Set((exclusions ?? []).filter((x) => x.enrollment_id === e.id).map((x) => x.step_id));
-    const mySteps = (steps ?? []).filter((s) => s.program_id === e.program_id && !removed.has(s.id));
+    const myDue = Object.fromEntries((ownDates ?? []).filter((d) => d.enrollment_id === e.id).map((d) => [d.step_id, d.due_at]));
+    const mySteps = (steps ?? []).filter((s) => s.program_id === e.program_id && !removed.has(s.id))
+      .map((s) => (myDue[s.id] ? { ...s, due_at: myDue[s.id] } : s));
     const progressByStep = Object.fromEntries((progress ?? []).filter((p) => p.enrollment_id === e.id).map((p) => [p.step_id, p]));
     const uploadsByStep = {};
     for (const u of (uploads ?? []).filter((u) => u.enrollment_id === e.id)) (uploadsByStep[u.step_id] ??= []).push(u);
