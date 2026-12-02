@@ -10,15 +10,57 @@ const filters = {};
 
 const day = (s) => (s ? new Date(`${String(s).slice(0, 10)}T00:00:00`) : null);
 const fmt = (s) => (s ? day(s).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" }) : "");
+const fmtTime = (s) => new Date(s).toLocaleString(undefined, { weekday: "short", day: "numeric", month: "short", hour: "numeric", minute: "2-digit", timeZoneName: "short" });
 const todayKey = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
 const pct = (a, b) => (b ? Math.round((a / b) * 100) : 0);
 const plural = (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`;
 const meter = (p) => `<span class="meter${p < 40 ? " low" : ""}"><i style="width:${p}%"></i></span>${p}%`;
+const fmtMin = (m) => (m >= 60 ? `${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} min` : ""}` : `${m} min`);
+const lines = (s) => (s ?? "").split(/\r?\n/).map((l) => l.replace(/^[-•*\d.)\s]+/, "").trim()).filter(Boolean);
 function workingDays(a, b) {
   let n = 0;
   for (const d = day(a); d <= day(b); d.setDate(d.getDate() + 1)) if (d.getDay() % 6) n++;
   return n;
 }
+
+// ---------------------------------------------------------------------
+// Plain-language meanings, shown when leaders hover (or tap) a figure,
+// and listed in "How To Read This Report"
+// ---------------------------------------------------------------------
+const INFO = '<svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></svg>';
+const tip = (title, text) => `data-tip-title="${esc(title)}" data-tip="${esc(text)}"`;
+const DEF = {
+  learners: "People enrolled in this program who are still taking part. Anyone who dropped out is listed in the table but not counted in the figures.",
+  completed: "Learners who finished every required step of the learning journey. Optional steps aren't needed. The % is out of active learners (drop-outs not counted).",
+  throughput: "Of everyone who was ever enrolled, including those who dropped out, the share who completed the program. It shows how many people made it all the way through.",
+  progress: "The average share of required steps finished, across active learners. 50% means learners are, on average, halfway through the journey.",
+  overdue: "Active learners who haven't completed and are past their due date (their own date if they were given extra time).",
+  score: "The average of graded assessment scores. Surveys and ungraded steps aren't included.",
+  stepDone: "Learners who completed this step, out of the active learners it is assigned to.",
+  rowProgress: "Required steps finished, out of the required steps assigned to this learner.",
+};
+const L_STATUS = {
+  Completed:     { pill: "good", color: "#4a9a4e", text: "Finished every required step." },
+  "In Progress": { pill: "prog", color: "#2677b8", text: "Started, not finished yet, and not close to the due date." },
+  "Due Soon":    { pill: "warn", color: "#e6a532", text: "Not finished, and due within the next 7 days." },
+  Overdue:       { pill: "crit", color: "#d0504a", text: "Not finished, and past the due date." },
+  "Not Started": { pill: "",     color: "#b4c4d2", text: "Enrolled, but hasn't started any step yet." },
+  "Dropped Out": { pill: "",     color: "#7d8c9a", hatch: true, text: "Left the program. Listed for reference with the reason, and not counted in the figures." },
+};
+const T_STATUS = {
+  Done:          { pill: "good", color: "#4a9a4e", text: "Finished." },
+  "In Progress": { pill: "prog", color: "#2677b8", text: "Being worked on, and not past its due date." },
+  "Not Started": { pill: "",     color: "#b4c4d2", text: "Not started yet, and not past its due date." },
+  Blocked:       { pill: "warn", color: "#e6a532", text: "Can't move forward until something else is resolved." },
+  Overdue:       { pill: "crit", color: "#d0504a", text: "Not finished, and past its due date." },
+};
+const STEP_DONE_RULES = [
+  ["Module or Document", "the learner opens it and marks it done"],
+  ["Live Session", "attendance is confirmed (from Teams or by the trainer)"],
+  ["Assessment", "the learner passes with the required score"],
+  ["Survey", "the learner submits it"],
+  ["Upload", "the trainer approves the file"],
+];
 
 async function start() {
   const token = location.hash.replace(/^#/, "").trim();
@@ -45,10 +87,12 @@ function render(d) {
   const p = d.program;
   const brand = d.brand ?? {};
   const project = p.type === "project";
+  d.hours = d.options?.hours !== false;
   document.title = `${p.title} · Report`;
   const dates = p.start_date && p.due_date
     ? `${fmt(p.start_date)} – ${fmt(p.due_date)} · ${plural(workingDays(p.start_date, p.due_date), "working day")}`
     : p.due_date ? `Due ${fmt(p.due_date)}` : "";
+  const showLearners = !project && d.learners.length;
   root.innerHTML = `
     <main class="report">
       <header class="topbar">
@@ -64,17 +108,142 @@ function render(d) {
           <button class="btn" data-print>Print</button>
         </div>
       </header>
-      ${project || !d.learners.length ? "" : learnersSection(d)}
+      ${legendSection(d, showLearners)}
+      ${aboutSection(d)}
+      ${notesSection(d)}
+      ${showLearners ? learnersSection(d) : ""}
+      ${!project && d.steps.length ? journeySection(d) : ""}
       ${d.tasks.length ? tasksSection(d) : ""}
       ${project && !d.tasks.length ? '<div class="empty card"><div><strong>No Tasks Yet</strong>Tasks will show here once they are added.</div></div>' : ""}
-      ${!project && !d.learners.length && !d.tasks.length ? '<div class="empty card"><div><strong>No Learners Yet</strong>Progress will show here once learners are enrolled.</div></div>' : ""}
+      ${!project && !d.learners.length ? '<div class="empty card"><div><strong>No Learners Yet</strong>Progress will show here once learners are enrolled.</div></div>' : ""}
     </main>`;
   root.querySelector("[data-print]").addEventListener("click", () => print());
   wire(d);
 }
 
 // ---------------------------------------------------------------------
-// Training programs: learners and steps
+// How To Read This Report
+// ---------------------------------------------------------------------
+const swatch = (s) => `<i class="sw${s.hatch ? " hatch" : ""}" style="--c:${s.color}"></i>`;
+function legendSection(d, showLearners) {
+  const defs = (rows) => `<dl class="legend-list">${rows.map(([t, x, sw]) => `<div><dt>${sw ?? ""}${esc(t)}</dt><dd>${esc(x)}</dd></div>`).join("")}</dl>`;
+  return `
+    <details class="card report-legend">
+      <summary>${INFO} How To Read This Report <span class="muted small">Tip: point at any figure or bar to see what it means.</span></summary>
+      <div class="legend-grid">
+        ${showLearners ? `
+          <div><h3>Figures</h3>${defs([
+            ["Learners", DEF.learners], ["Completed", DEF.completed], ["Throughput", DEF.throughput],
+            ["Average Progress", DEF.progress], ["Overdue", DEF.overdue], ["Average Score", DEF.score]])}</div>
+          <div><h3>Learner Statuses</h3>${defs(Object.entries(L_STATUS).map(([k, s]) => [k, s.text, swatch(s)]))}</div>
+          <div><h3>When A Step Counts As Completed</h3>${defs(STEP_DONE_RULES)}
+            <p class="muted small">A trainer can also mark a step completed for a learner, for example after an offline session.</p></div>` : ""}
+        ${d.tasks.length ? `
+          <div><h3>Task Statuses</h3>${defs([...Object.entries(T_STATUS).map(([k, s]) => [k, s.text, swatch(s)]),
+            ["N/A", "No longer needed. Not counted in the figures."]])}</div>` : ""}
+      </div>
+    </details>`;
+}
+
+// ---------------------------------------------------------------------
+// Overview, objectives, and the team's update for leadership
+// ---------------------------------------------------------------------
+function aboutSection(d) {
+  const p = d.program;
+  const objectives = lines(p.objectives);
+  if (!p.overview && !objectives.length) return "";
+  return `
+    <section class="report-section">
+      <h2>About This ${p.type === "project" ? "Project" : "Program"}</h2>
+      <div class="card about-grid ${p.overview && objectives.length ? "" : "one"}">
+        ${p.overview ? `<div><h3>Overview</h3><p class="prose-text">${esc(p.overview)}</p>
+          ${p.audience ? `<p class="muted small"><b>Audience:</b> ${esc(p.audience)}</p>` : ""}</div>` : ""}
+        ${objectives.length ? `<div><h3>Objectives</h3><ul class="objectives">${objectives.map((o) => `<li>${esc(o)}</li>`).join("")}</ul></div>` : ""}
+      </div>
+    </section>`;
+}
+
+const NOTE_PARTS = [
+  ["highlights", "Highlights", "star"], ["challenges", "Challenges", "alert"],
+  ["shout_outs", "Shout-Outs", "heart"], ["pending_items", "Pending Items", "clock"],
+];
+const NOTE_ICON = {
+  star: '<path d="M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.9l-5.2 2.7 1-5.8L3.5 9.7l5.9-.9z"/>',
+  alert: '<path d="M12 4l9 16H3z"/><path d="M12 10v4M12 17h.01"/>',
+  heart: '<path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10z"/>',
+  clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+};
+function notesSection(d) {
+  const n = d.notes;
+  if (!n) return "";
+  const parts = NOTE_PARTS.filter(([k]) => n[k]);
+  const plan = (n.action_plan ?? []).filter((a) => a.action);
+  if (!parts.length && !plan.length) return "";
+  return `
+    <section class="report-section">
+      <h2>Update From The Team <span class="muted small">${n.updated_at ? `· ${esc(fmt(n.updated_at))}` : ""}</span></h2>
+      ${parts.length ? `<div class="note-grid" style="--n:${parts.length}">${parts.map(([k, label, ic]) => `
+        <div class="card note-card note-${ic}">
+          <h3><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${NOTE_ICON[ic]}</svg>${label}</h3>
+          ${noteBody(n[k])}
+        </div>`).join("")}</div>` : ""}
+      ${plan.length ? `
+        <h3 class="sub-title">Action Plan</h3>
+        <div class="table-wrap"><table class="data" data-nosort>
+          <thead><tr><th style="width:40px">#</th><th>Action</th><th>Owner</th><th>Target Date</th></tr></thead>
+          <tbody>${plan.map((a, i) => `<tr><td class="muted">${i + 1}</td><td><strong>${esc(a.action)}</strong></td>
+            <td>${esc(a.owner ?? "")}</td><td>${a.due ? esc(fmt(a.due)) : '<span class="muted">To be set</span>'}</td></tr>`).join("")}</tbody>
+        </table></div>` : ""}
+    </section>`;
+}
+// Several lines read as a list; one paragraph stays a paragraph
+function noteBody(text) {
+  const ls = text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  return ls.length > 1
+    ? `<ul>${ls.map((l) => `<li>${esc(l.replace(/^[-•*]\s*/, ""))}</li>`).join("")}</ul>`
+    : `<p>${esc(ls[0] ?? "")}</p>`;
+}
+
+// ---------------------------------------------------------------------
+// Charts: a 100% status bar with a legend, and the throughput funnel
+// ---------------------------------------------------------------------
+function statusBar(counts, defs, total, noun) {
+  const keys = Object.keys(defs).filter((k) => counts[k]);
+  if (!total) return '<p class="muted small">Nothing to show for these filters.</p>';
+  const label = (k) => `${k}: ${plural(counts[k], noun)} (${pct(counts[k], total)}%)`;
+  return `
+    <div class="stackbar" role="img" aria-label="${esc(keys.map(label).join(", "))}">
+      ${keys.map((k) => `<span class="${defs[k].hatch ? "hatch" : ""}" style="flex:${counts[k]};--c:${defs[k].color}" ${tip(label(k), defs[k].text)}></span>`).join("")}
+    </div>
+    <ul class="chart-legend">
+      ${Object.keys(defs).map((k) => `<li ${tip(label(k), defs[k].text)} tabindex="0" class="${counts[k] ? "" : "zero"}">${swatch(defs[k])}<span>${k}</span><b>${counts[k] ?? 0}</b><span class="muted">${pct(counts[k] ?? 0, total)}%</span></li>`).join("")}
+    </ul>`;
+}
+
+function funnel(rows) {
+  const all = rows.length;
+  const started = rows.filter((l) => l.started || l.pct > 0).length;
+  const done = rows.filter((l) => l.status === "Completed").length;
+  const dropped = rows.filter((l) => l.status === "Dropped Out").length;
+  const bars = [
+    ["Enrolled", all, "Everyone enrolled in the program, including anyone who later dropped out."],
+    ["Started", started, "Enrolled learners who started at least one step (drop-outs included if they had started)."],
+    ["Completed", done, DEF.throughput],
+  ];
+  return `
+    <div class="funnel">
+      ${bars.map(([k, n, text]) => `
+        <div class="funnel-row" ${tip(`${k}: ${n} (${pct(n, all)}%)`, text)} tabindex="0">
+          <span class="funnel-label">${k}</span>
+          <span class="funnel-track"><i style="width:${all ? Math.max(pct(n, all), n ? 2 : 0) : 0}%"></i></span>
+          <b>${n}</b><span class="muted">${pct(n, all)}%</span>
+        </div>`).join("")}
+    </div>
+    <p class="muted small" style="margin:8px 0 0">${dropped ? `${plural(dropped, "learner")} dropped out along the way.` : "No one has dropped out."}</p>`;
+}
+
+// ---------------------------------------------------------------------
+// Training programs: learners
 // ---------------------------------------------------------------------
 const GROUPS = { department: "Department", designation: "Designation", market: "Market", manager: "Reporting Manager" };
 function learnerStatus(l) {
@@ -85,7 +254,6 @@ function learnerStatus(l) {
   if (due && due - Date.now() <= 7 * DAY) return "Due Soon";
   return l.started ? "In Progress" : "Not Started";
 }
-const L_PILL = { Completed: "good", Overdue: "crit", "Due Soon": "warn", "In Progress": "prog", "Not Started": "", "Dropped Out": "" };
 
 function learnersSection(d) {
   d.learners.forEach((l) => { l.status = learnerStatus(l); });
@@ -93,28 +261,24 @@ function learnersSection(d) {
   const opts = (k) => [...new Set(d.learners.map((l) => l[k] || NOT_SET))].sort((a, b) => (a === NOT_SET) - (b === NOT_SET) || a.localeCompare(b));
   const groupSelects = Object.entries(GROUPS).filter(([k]) => opts(k).length > 1 || opts(k)[0] !== NOT_SET)
     .map(([k, label]) => `<select class="select" data-lf="${k}"><option value="">All ${label}s</option>${opts(k).map((v) => `<option>${esc(v)}</option>`).join("")}</select>`).join("");
+  const th = (label, text) => `<th><span class="th-tip" ${tip(label, text)}>${label} ${INFO}</span></th>`;
   return `
     <section class="report-section">
-      <h2>Learners</h2>
+      <h2>Learner Progress</h2>
       <div class="toolbar">
         <input class="input search" type="search" placeholder="Search learners" data-lf="q">
-        <select class="select" data-lf="status"><option value="">All Statuses</option>${Object.keys(L_PILL).map((s) => `<option>${s}</option>`).join("")}</select>
+        <select class="select" data-lf="status"><option value="">All Statuses</option>${Object.keys(L_STATUS).map((s) => `<option>${s}</option>`).join("")}</select>
         ${groupSelects}
         <span class="count" data-lcount></span>
       </div>
       <div data-lkpi></div>
+      <div class="chart-grid">
+        <div class="card chart-card"><h3>Where Learners Are</h3><p class="muted small">Every learner by status, as a share of all enrolled.</p><div data-lstatus></div></div>
+        <div class="card chart-card"><h3>Throughput</h3><p class="muted small">How many learners made it from enrollment to completion.</p><div data-lfunnel></div></div>
+      </div>
       <div class="table-wrap"><table class="data">
-        <thead><tr><th>Learner</th><th>Status</th><th>Progress</th><th>Avg Score</th><th>Due</th><th>Last Activity</th></tr></thead>
+        <thead><tr><th>Learner</th>${th("Status", "Where the learner is. See How To Read This Report for each status.")}${th("Progress", DEF.rowProgress)}${th("Avg Score", DEF.score)}<th>Due</th><th>Last Activity</th></tr></thead>
         <tbody data-lrows></tbody>
-      </table></div>
-      <h2>Steps</h2>
-      <div class="table-wrap"><table class="data">
-        <thead><tr><th>Step</th><th>Type</th><th>Completed</th><th>Avg Score</th></tr></thead>
-        <tbody>${d.steps.map((s) => `
-          <tr><td class="name"><strong>${esc(s.title)}</strong>${s.required ? "" : "<span>Optional</span>"}</td>
-            <td>${esc(STEP_TYPE[s.type]?.short ?? s.type)}</td>
-            <td>${meter(pct(s.completed, s.assigned))} <span class="muted small">${s.completed} of ${s.assigned}</span></td>
-            <td>${s.avg_score == null ? "" : `${s.avg_score}%`}</td></tr>`).join("")}</tbody>
       </table></div>
     </section>`;
 }
@@ -125,53 +289,93 @@ function drawLearners(d) {
   const rows = d.learners.filter((l) =>
     (!q || l.name.toLowerCase().includes(q)) && (!f.status || l.status === f.status) &&
     Object.keys(GROUPS).every((k) => !f[k] || (l[k] || NOT_SET) === f[k]));
-  // Drop-outs are listed but don't count toward the figures
+  // Drop-outs are listed but don't count toward the figures (throughput includes them)
   const active = rows.filter((l) => l.status !== "Dropped Out");
   const n = active.length;
-  const count = (s) => rows.filter((l) => l.status === s).length;
+  const counts = {};
+  rows.forEach((l) => { counts[l.status] = (counts[l.status] ?? 0) + 1; });
+  const count = (s) => counts[s] ?? 0;
   const scores = active.map((l) => l.avg_score).filter((v) => v != null);
-  root.querySelector("[data-lcount]").textContent = `${n} of ${plural(d.learners.length, "learner")}`;
+  const kpi = (title, def, body, cls = "") => `<div class="card kpi ${cls}" tabindex="0" ${tip(title, def)}><span class="label">${title} ${INFO}</span>${body}</div>`;
+  root.querySelector("[data-lcount]").textContent = `${rows.length} of ${plural(d.learners.length, "learner")}`;
   root.querySelector("[data-lkpi]").innerHTML = `
-    <div class="kpi-grid">
-      <div class="card kpi"><span class="label">Learners</span><b>${n}</b><span class="muted small">${count("In Progress") + count("Due Soon")} in progress · ${count("Not Started")} not started${count("Dropped Out") ? ` · ${count("Dropped Out")} dropped out` : ""}</span></div>
-      <div class="card kpi"><span class="label">Completed</span><b>${count("Completed")} <small>${pct(count("Completed"), n)}%</small></b><span class="muted small">finished every required step</span></div>
-      <div class="card kpi"><span class="label">Average Progress</span><b>${n ? Math.round(active.reduce((a, l) => a + l.pct, 0) / n) : 0}%</b><span class="muted small">${scores.length ? `average score ${Math.round(scores.reduce((a, b) => a + b, 0) / scores.length)}%` : "no scores yet"}</span></div>
-      <div class="card kpi ${count("Overdue") ? "warn" : ""}"><span class="label">Overdue</span><b>${count("Overdue")}</b><span class="muted small">${count("Due Soon")} due within 7 days</span></div>
+    <div class="kpi-grid five">
+      ${kpi("Learners", DEF.learners, `<b>${n}</b><span class="muted small">${count("In Progress") + count("Due Soon")} in progress · ${count("Not Started")} not started${count("Dropped Out") ? ` · ${count("Dropped Out")} dropped out` : ""}</span>`)}
+      ${kpi("Completed", DEF.completed, `<b>${count("Completed")} <small>${pct(count("Completed"), n)}%</small></b><span class="muted small">of active learners</span>`)}
+      ${kpi("Throughput", DEF.throughput, `<b>${pct(count("Completed"), rows.length)}%</b><span class="muted small">${count("Completed")} of ${plural(rows.length, "learner")} ever enrolled</span>`, "accent")}
+      ${kpi("Average Progress", DEF.progress, `<b>${n ? Math.round(active.reduce((a, l) => a + l.pct, 0) / n) : 0}%</b><span class="muted small">${scores.length ? `average score ${Math.round(scores.reduce((a, b) => a + b, 0) / scores.length)}%` : "no scores yet"}</span>`)}
+      ${kpi("Overdue", DEF.overdue, `<b>${count("Overdue")}</b><span class="muted small">${count("Due Soon")} due within 7 days</span>`, count("Overdue") ? "warn" : "")}
     </div>`;
+  root.querySelector("[data-lstatus]").innerHTML = statusBar(counts, L_STATUS, rows.length, "learner");
+  root.querySelector("[data-lfunnel]").innerHTML = funnel(rows);
   root.querySelector("[data-lrows]").innerHTML = rows.length ? rows.map((l) => `
     <tr><td class="name"><strong>${esc(l.name)}</strong><span>${esc([l.designation, l.market].filter(Boolean).join(" · "))}</span></td>
-      <td><span class="pill ${L_PILL[l.status]}">${l.status}</span>${l.drop_reason ? `<div class="muted small">${esc(l.drop_reason)}</div>` : ""}</td>
-      <td>${meter(l.pct)} <span class="muted small">${l.done} of ${l.total}</span></td>
+      <td><span class="pill ${L_STATUS[l.status].pill}" ${tip(l.status, L_STATUS[l.status].text)}>${l.status}</span>${l.drop_reason ? `<div class="muted small">${esc(l.drop_reason)}</div>` : ""}</td>
+      <td data-sort="${l.pct}">${meter(l.pct)} <span class="muted small">${l.done} of ${l.total}</span></td>
       <td>${l.avg_score == null ? "" : `${l.avg_score}%`}</td>
-      <td>${fmt(l.due)}</td>
-      <td>${l.last_activity ? fmt(l.last_activity) : ""}</td></tr>`).join("")
+      <td data-sort="${l.due ?? ""}">${fmt(l.due)}</td>
+      <td data-sort="${l.last_activity ?? ""}">${l.last_activity ? fmt(l.last_activity) : ""}</td></tr>`).join("")
     : '<tr><td colspan="6" class="muted">No learners match these filters.</td></tr>';
+}
+
+// ---------------------------------------------------------------------
+// Learning journey: the program's agenda, with completion for each step
+// ---------------------------------------------------------------------
+function journeySection(d) {
+  const when = (s) => {
+    if (s.session_start) return `${fmtTime(s.session_start)}${s.session_end ? ` – ${new Date(s.session_end).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })}` : ""}`;
+    if (s.due_at) return `Due ${fmt(s.due_at)}`;
+    return "";
+  };
+  return `
+    <section class="report-section">
+      <h2>Learning Journey</h2>
+      <p class="muted small" style="margin:-4px 0 10px">The steps learners go through, in order, and how many have completed each one.</p>
+      <ol class="agenda card">
+        ${d.steps.map((s, i) => {
+          const p = pct(s.completed, s.assigned);
+          return `
+          <li>
+            <span class="agenda-num">${i + 1}</span>
+            <div class="agenda-main">
+              <strong>${esc(s.title)}</strong>
+              <span class="agenda-meta">${[esc(STEP_TYPE[s.type]?.short ?? s.type), s.required ? "" : "Optional", when(s) && esc(when(s)), s.standard_minutes ? `About ${fmtMin(s.standard_minutes)}` : ""].filter(Boolean).join(" · ")}</span>
+              ${s.description ? `<p>${esc(s.description)}</p>` : ""}
+            </div>
+            <div class="agenda-done" ${tip(`${s.completed} of ${s.assigned} completed (${p}%)`, DEF.stepDone)} tabindex="0">
+              ${s.assigned ? `${meter(p)}<span class="muted small">${s.completed} of ${s.assigned} completed${s.avg_score == null ? "" : ` · avg score ${s.avg_score}%`}</span>` : '<span class="muted small">Not assigned yet</span>'}
+            </div>
+          </li>`;
+        }).join("")}
+      </ol>
+    </section>`;
 }
 
 // ---------------------------------------------------------------------
 // Projects (and any program's tasks): task list with owners and hours
 // ---------------------------------------------------------------------
-const T_PILL = { "Not Started": "", "In Progress": "prog", Done: "good", Blocked: "crit", "N/A": "" };
 const isOpen = (t) => t.status !== "Done" && t.status !== "N/A";
 const isOverdue = (t) => isOpen(t) && t.due_date && t.due_date < todayKey();
+const taskState = (t) => (isOverdue(t) ? "Overdue" : t.status);
 
 function tasksSection(d) {
   const owners = [...new Set(d.tasks.map((t) => t.owner || NOT_SET))].sort();
   const cats = [...new Set(d.tasks.map((t) => t.category || NOT_SET))].sort();
   return `
     <section class="report-section">
-      <h2>Tasks</h2>
+      <h2>Tasks${d.hours ? " & Hours" : ""}</h2>
       <div class="toolbar">
         <input class="input search" type="search" placeholder="Search tasks" data-tf="q">
         <select class="select" data-tf="status"><option value="">All Statuses</option><option value="open">Open</option><option value="overdue">Overdue</option>
-          ${Object.keys(T_PILL).map((s) => `<option>${s}</option>`).join("")}</select>
+          ${["Not Started", "In Progress", "Done", "Blocked", "N/A"].map((s) => `<option>${s}</option>`).join("")}</select>
         ${owners.length > 1 ? `<select class="select" data-tf="owner"><option value="">All Owners</option>${owners.map((o) => `<option>${esc(o)}</option>`).join("")}</select>` : ""}
         ${cats.length > 1 ? `<select class="select" data-tf="category"><option value="">All Categories</option>${cats.map((c) => `<option>${esc(c)}</option>`).join("")}</select>` : ""}
         <span class="count" data-tcount></span>
       </div>
       <div data-tkpi></div>
+      <div class="card chart-card" style="margin-bottom:16px"><h3>Task Status</h3><p class="muted small">Every task by status (N/A tasks aren't counted).</p><div data-tstatus></div></div>
       <div class="table-wrap"><table class="data">
-        <thead><tr><th>Task</th><th>Status</th><th>Owner</th><th>Due</th><th>Hours</th></tr></thead>
+        <thead><tr><th>Task</th><th>Status</th><th>Owner</th><th>Due</th>${d.hours ? "<th>Hours</th>" : ""}</tr></thead>
         <tbody data-trows></tbody>
       </table></div>
       <div data-towners></div>
@@ -192,21 +396,27 @@ function drawTasks(d) {
   const blocked = rows.filter((t) => t.status === "Blocked").length;
   const hours = rows.reduce((a, t) => a + Number(t.hours || 0), 0);
   const h = (x) => `${Math.round(x * 10) / 10} h`;
+  const counts = {};
+  counted.forEach((t) => { const k = taskState(t); counts[k] = (counts[k] ?? 0) + 1; });
+  const kpi = (title, def, body, cls = "") => `<div class="card kpi ${cls}" tabindex="0" ${tip(title, def)}><span class="label">${title} ${INFO}</span>${body}</div>`;
   root.querySelector("[data-tcount]").textContent = `${rows.length} of ${plural(d.tasks.length, "task")}`;
   root.querySelector("[data-tkpi]").innerHTML = `
     <div class="kpi-grid">
-      <div class="card kpi"><span class="label">Done</span><b>${done} <small>of ${counted.length}</small></b><span class="muted small">${meter(pct(done, counted.length))}</span></div>
-      <div class="card kpi"><span class="label">Open</span><b>${rows.filter(isOpen).length}</b><span class="muted small">${rows.filter((t) => t.status === "In Progress").length} in progress</span></div>
-      <div class="card kpi ${overdue || blocked ? "warn" : ""}"><span class="label">Overdue</span><b>${overdue}</b><span class="muted small">${blocked} blocked</span></div>
-      <div class="card kpi"><span class="label">Hours Logged</span><b>${h(hours)}</b><span class="muted small">across these tasks</span></div>
+      ${kpi("Done", "Tasks finished, out of all tasks (N/A tasks aren't counted).", `<b>${done} <small>of ${counted.length}</small></b><span class="muted small">${meter(pct(done, counted.length))}</span>`)}
+      ${kpi("Open", "Tasks not finished yet: not started, in progress or blocked.", `<b>${rows.filter(isOpen).length}</b><span class="muted small">${rows.filter((t) => t.status === "In Progress").length} in progress</span>`)}
+      ${kpi("Overdue", T_STATUS.Overdue.text, `<b>${overdue}</b><span class="muted small">${blocked} blocked</span>`, overdue || blocked ? "warn" : "")}
+      ${d.hours
+        ? kpi("Hours Logged", "Time the team logged on these tasks.", `<b>${h(hours)}</b><span class="muted small">across these tasks</span>`)
+        : kpi("Blocked", T_STATUS.Blocked.text, `<b>${blocked}</b><span class="muted small">waiting on something else</span>`)}
     </div>`;
+  root.querySelector("[data-tstatus]").innerHTML = statusBar(counts, T_STATUS, counted.length, "task");
   root.querySelector("[data-trows]").innerHTML = rows.length ? rows.map((t) => `
     <tr><td class="name"><strong>${esc(t.title)}</strong><span>${esc(t.category ?? "")}</span></td>
-      <td><span class="pill ${isOverdue(t) ? "crit" : T_PILL[t.status] ?? ""}">${isOverdue(t) ? "Overdue" : esc(t.status)}</span></td>
+      <td><span class="pill ${T_STATUS[taskState(t)]?.pill ?? ""}">${esc(taskState(t))}</span></td>
       <td>${esc(t.owner ?? "")}</td>
-      <td>${fmt(t.due_date)}${t.status === "Done" && t.completed_at ? `<div class="muted small">done ${fmt(t.completed_at)}</div>` : ""}</td>
-      <td>${Number(t.hours) ? h(Number(t.hours)) : ""}</td></tr>`).join("")
-    : '<tr><td colspan="5" class="muted">No tasks match these filters.</td></tr>';
+      <td data-sort="${t.due_date ?? ""}">${fmt(t.due_date)}${t.status === "Done" && t.completed_at ? `<div class="muted small">done ${fmt(t.completed_at)}</div>` : ""}</td>
+      ${d.hours ? `<td>${Number(t.hours) ? h(Number(t.hours)) : ""}</td>` : ""}</tr>`).join("")
+    : `<tr><td colspan="${d.hours ? 5 : 4}" class="muted">No tasks match these filters.</td></tr>`;
 
   // By owner
   const by = new Map();
@@ -219,12 +429,37 @@ function drawTasks(d) {
   root.querySelector("[data-towners]").innerHTML = by.size > 1 ? `
     <h2>By Owner</h2>
     <div class="table-wrap"><table class="data">
-      <thead><tr><th>Owner</th><th>Tasks</th><th>Done</th><th>Overdue</th><th>Hours</th></tr></thead>
+      <thead><tr><th>Owner</th><th>Tasks</th><th>Done</th><th>Overdue</th>${d.hours ? "<th>Hours</th>" : ""}</tr></thead>
       <tbody>${[...by.entries()].sort((a, b) => b[1].tasks - a[1].tasks).map(([k, o]) => `
-        <tr><td class="name"><strong>${esc(k)}</strong></td><td>${o.tasks}</td><td>${meter(pct(o.done, o.tasks))}</td>
-          <td>${o.overdue || ""}</td><td>${o.hours ? h(o.hours) : ""}</td></tr>`).join("")}</tbody>
+        <tr><td class="name"><strong>${esc(k)}</strong></td><td>${o.tasks}</td><td data-sort="${pct(o.done, o.tasks)}">${meter(pct(o.done, o.tasks))}</td>
+          <td>${o.overdue || ""}</td>${d.hours ? `<td>${o.hours ? h(o.hours) : ""}</td>` : ""}</tr>`).join("")}</tbody>
     </table></div>` : "";
 }
+
+// ---------------------------------------------------------------------
+// Hover / tap explanations
+// ---------------------------------------------------------------------
+const tipBox = Object.assign(document.createElement("div"), { className: "tipbox", role: "tooltip", hidden: true });
+document.body.append(tipBox);
+let tipFor = null;
+function showTip(el) {
+  if (tipFor === el) return;
+  tipFor = el;
+  tipBox.innerHTML = `<strong>${esc(el.dataset.tipTitle ?? "")}</strong>${esc(el.dataset.tip)}`;
+  tipBox.hidden = false;
+  const r = el.getBoundingClientRect();
+  const w = tipBox.offsetWidth, hgt = tipBox.offsetHeight;
+  const left = Math.min(Math.max(8, r.left + r.width / 2 - w / 2), innerWidth - w - 8);
+  const top = r.bottom + 8 + hgt > innerHeight && r.top - hgt - 8 > 0 ? r.top - hgt - 8 : r.bottom + 8;
+  tipBox.style.left = `${left}px`;
+  tipBox.style.top = `${top}px`;
+}
+function hideTip() { tipFor = null; tipBox.hidden = true; }
+document.addEventListener("mouseover", (e) => { const el = e.target.closest("[data-tip]"); if (el) showTip(el); else hideTip(); });
+document.addEventListener("focusin", (e) => { const el = e.target.closest("[data-tip]"); if (el) showTip(el); else hideTip(); });
+document.addEventListener("click", (e) => { const el = e.target.closest("[data-tip]"); if (el) { tipFor = null; showTip(el); } else hideTip(); });
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") hideTip(); });
+addEventListener("scroll", hideTip, { passive: true });
 
 function wire(d) {
   root.querySelectorAll("[data-lf]").forEach((el) => el.addEventListener("input", () => { filters[el.dataset.lf] = el.value; drawLearners(d); }));

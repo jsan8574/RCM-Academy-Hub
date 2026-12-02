@@ -88,7 +88,8 @@ export const drafts = {
   clear(k) { try { localStorage.removeItem(this.key(k)); } catch { /* ignore */ } },
   attach(form, k) {
     const fields = draftFields(form);
-    const snapshot = () => Object.fromEntries(fields.map((el) => [el.name, el.type === "checkbox" ? el.checked : el.value]));
+    // Re-read the fields each time, so rows added after opening are kept too
+    const snapshot = () => Object.fromEntries(draftFields(form).map((el) => [el.name, el.type === "checkbox" ? el.checked : el.value]));
     const start = JSON.stringify(snapshot());
     const saved = this.read(k);
     if (saved && JSON.stringify(saved.values) !== start) {
