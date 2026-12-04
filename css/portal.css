@@ -1464,3 +1464,5 @@ table.data tr.editing td { background: var(--primary-50); }
 }
 .check-row.off { opacity: .5; cursor: default; }
 .check-row.off:hover { background: none; }
+.thd-kpis svg.i { color: var(--mist-300); }
+.hours-report .top-actions { flex-wrap: wrap; justify-content: flex-end; }

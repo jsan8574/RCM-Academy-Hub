@@ -120,24 +120,46 @@ export async function shareReport(program) {
     form.dispatchEvent(new Event("change"));
   });
 
+  linkBox(box, { table: "report_links", col: "program_id", val: program.id, url: (t) => linkFor(t), update: 25 });
+  return close;
+}
+
+// Share Tasks & Hours: one link for the whole department's tasks and hours.
+// Leaders choose the period and filter by program or person, as on the Tasks & Hours page.
+export function shareHoursReport() {
+  const { form, close } = openModal({
+    title: "Share Tasks & Hours",
+    intro: "A link to the team's live Tasks &amp; Hours for leadership. No sign-in needed. They see the same figures as this page (tasks, hours, utilization and live session delivery), can switch the period and filter by program or person. No emails or task notes are shown.",
+    body: '<div data-box><div class="empty"><div>Loading…</div></div></div>',
+    submitLabel: "",
+    cancelLabel: "Close",
+  });
+  linkBox(form.querySelector("[data-box]"), { table: "hours_report_links", col: null, url: (t) => linkFor(`hours/${t}`), update: 30 });
+  return close;
+}
+
+// The link itself: create, copy, open, replace, turn off.
+// col/val pick the row (a program's link); with col null it's the department's one row.
+function linkBox(box, { table, col, val, url, update }) {
+  const pick = (q) => (col ? q.eq(col, val) : q.not("token", "is", null));
   async function draw() {
-    const { data, error } = await sb.from("report_links").select("token, created_at, views, last_viewed_at").eq("program_id", program.id).maybeSingle();
+    const { data, error } = await pick(sb.from(table).select("token, created_at, views, last_viewed_at")).maybeSingle();
     if (error) {
-      box.innerHTML = `<div class="notice">${esc(/relation|schema cache|does not exist/i.test(error.message) ? "Run database update 25 first." : error.message)}</div>`;
+      box.innerHTML = `<div class="notice">${esc(/relation|schema cache|does not exist/i.test(error.message) ? `Run database update ${update} first.` : error.message)}</div>`;
       return;
     }
     if (!data) {
       box.innerHTML = `<button type="button" class="btn primary" data-make>Create Link</button>`;
       return;
     }
-    const url = linkFor(data.token);
+    const href = url(data.token);
     box.innerHTML = `
       <div class="field-row">
-        <input class="input" readonly value="${esc(url)}" data-url>
+        <input class="input" readonly value="${esc(href)}" data-url>
         <button type="button" class="btn primary" data-copy>Copy Link</button>
       </div>
       <p class="muted small">${data.views ? `Opened ${data.views} time${data.views === 1 ? "" : "s"}, last ${esc(fmtDateTime(data.last_viewed_at))}.` : "Not opened yet."}
-        <a href="${esc(url)}" target="_blank" rel="noopener">Open Report</a></p>
+        <a href="${esc(href)}" target="_blank" rel="noopener">Open Report</a></p>
       <details class="fb-more" style="margin-top:12px">
         <summary>Link Options</summary>
         <p class="muted small">Anyone who has the link can open the report, so share it only with leadership.</p>
@@ -148,20 +170,19 @@ export async function shareReport(program) {
       </details>`;
     box.querySelector("[data-url]").addEventListener("focus", (e) => e.target.select());
   }
-
+  const row = col ? { [col]: val } : { views: 0 };   // the department comes from whoever creates it
   box.addEventListener("click", async (e) => {
     const b = e.target.closest("button");
     if (!b) return;
     if (b.matches("[data-copy]")) { copyText(box.querySelector("[data-url]").value); return; }
     b.disabled = true;
     let error = null;
-    if (b.matches("[data-make]")) ({ error } = await sb.from("report_links").insert({ program_id: program.id }));
-    if (b.matches("[data-off], [data-new]")) ({ error } = await sb.from("report_links").delete().eq("program_id", program.id));
-    if (!error && b.matches("[data-new]")) ({ error } = await sb.from("report_links").insert({ program_id: program.id }));
+    if (b.matches("[data-make]")) ({ error } = await sb.from(table).insert(row));
+    if (b.matches("[data-off], [data-new]")) ({ error } = await pick(sb.from(table).delete()));
+    if (!error && b.matches("[data-new]")) ({ error } = await sb.from(table).insert(row));
     if (error) { toast(error.message, "err"); b.disabled = false; return; }
     toast(b.matches("[data-off]") ? "Link turned off. It no longer opens the report." : b.matches("[data-new]") ? "New link ready. The old one no longer works." : "Link ready.");
     draw();
   });
   draw();
-  return close;
 }

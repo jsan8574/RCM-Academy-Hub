@@ -2,11 +2,11 @@
 // who owns each, due dates counted from the session date, status, and time spent.
 import { sb } from "../supabase.js";
 import { brand, team as teamName, esc, toast, openModal, actionMenu, icons } from "../ui.js";
+import { TASK_STATUS, HOURS_PER_DAY, isoDay, parseDay, today, addDays, fmtDay, fmtH, workDays, isOpen, isOverdue } from "../task-dates.js";
+export { TASK_STATUS, HOURS_PER_DAY, isoDay, parseDay, today, addDays, fmtDay, fmtH, workDays, isOpen, isOverdue };
 
-export const TASK_STATUS = ["Not Started", "In Progress", "Done", "Blocked", "N/A"];
 export const TASK_CATS = ["Logistics", "Communications", "Content", "Assessment", "Delivery", "Evaluation", "Reporting", "Recognition", "Other"];
-export const STATUS_PILL = { "Not Started": "", "In Progress": "prog", Done: "good", Blocked: "crit", "N/A": "" };
-export const HOURS_PER_DAY = 8;   // capacity used for utilization
+export const STATUS_PILL = { "Not Started": "", "In Progress": "prog", Done: "good", "On Hold": "teal", Blocked: "crit", "N/A": "" };
 
 // The Technical Training activity checklist: [activity, category, days from the session date (null = no set date)]
 export const CHECKLIST = [
@@ -47,26 +47,7 @@ export const CHECKLIST = [
 // ---------------------------------------------------------------------
 // Dates (plain calendar days, no time zones)
 // ---------------------------------------------------------------------
-const pad = (n) => String(n).padStart(2, "0");
-export const isoDay = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
-export const parseDay = (s) => { if (!s) return null; const [y, m, d] = String(s).slice(0, 10).split("-").map(Number); return new Date(y, m - 1, d); };
-export const today = () => isoDay(new Date());
-export const addDays = (s, n) => { const d = parseDay(s); d.setDate(d.getDate() + n); return isoDay(d); };
-export const fmtDay = (s, year = false) => (s ? parseDay(s).toLocaleDateString(undefined, { month: "short", day: "numeric", ...(year ? { year: "numeric" } : {}) }) : "");
-export const fmtH = (h) => `${Math.round(Number(h || 0) * 100) / 100} h`;
 export const whenText = (n) => n == null ? "No Set Date" : n === 0 ? "On The Session Day" : `${Math.abs(n)} Day${Math.abs(n) === 1 ? "" : "s"} ${n < 0 ? "Before" : "After"}`;
-// Every day from..to, skipping Sat/Sun unless weekends count
-export function workDays(from, to, weekends = false) {
-  const out = [];
-  if (!from || !to || to < from) return out;
-  for (let d = parseDay(from); isoDay(d) <= to; d.setDate(d.getDate() + 1)) {
-    if (weekends || (d.getDay() !== 0 && d.getDay() !== 6)) out.push(isoDay(d));
-  }
-  return out;
-}
-export const isOpen = (t) => t.status !== "Done" && t.status !== "N/A";
-export const isOverdue = (t) => isOpen(t) && t.due_date && t.due_date < today();
-
 // The Technical Training team: anyone who can own a task
 export async function loadTeam() {
   const { data } = await sb.from("profiles").select("id, full_name, role").in("role", ["admin", "ld"]).eq("is_active", true).order("full_name");

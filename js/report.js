@@ -2,6 +2,7 @@
 // (report.html#<key>). No sign-in. The database returns only that program's data.
 import { SUPABASE_URL, SUPABASE_KEY } from "./config.js";
 import { esc, PROGRAM_STATUS, PROGRAM_TYPE, STEP_TYPE } from "./ui.js";
+import { PERIODS, hoursView, usedPrograms } from "./hours-view.js";
 
 const root = document.getElementById("root");
 const DAY = 86400000;
@@ -51,6 +52,7 @@ const T_STATUS = {
   Done:          { pill: "good", color: "#4a9a4e", text: "Finished." },
   "In Progress": { pill: "prog", color: "#2677b8", text: "Being worked on, and not past its due date." },
   "Not Started": { pill: "",     color: "#b4c4d2", text: "Not started yet, and not past its due date." },
+  "On Hold":     { pill: "teal", color: "#7d8c9a", hatch: true, text: "Paused on purpose. Not counted as overdue." },
   Blocked:       { pill: "warn", color: "#e6a532", text: "Can't move forward until something else is resolved." },
   Overdue:       { pill: "crit", color: "#d0504a", text: "Not finished, and past its due date." },
 };
@@ -63,11 +65,14 @@ const STEP_DONE_RULES = [
 ];
 
 async function start() {
-  const token = location.hash.replace(/^#/, "").trim();
+  // #<key> = one program's report; #hours/<key> = the department's Tasks & Hours
+  const hash = location.hash.replace(/^#/, "").trim();
+  const hours = hash.startsWith("hours/");
+  const token = hours ? hash.slice(6) : hash;
   let data = null;
   if (/^[0-9a-f]{64}$/.test(token)) {
     try {
-      const r = await fetch(`${SUPABASE_URL}/rest/v1/rpc/report_data`, {
+      const r = await fetch(`${SUPABASE_URL}/rest/v1/rpc/${hours ? "hours_report_data" : "report_data"}`, {
         method: "POST",
         headers: { apikey: SUPABASE_KEY, "content-type": "application/json" },
         body: JSON.stringify({ p_token: token }),
@@ -80,7 +85,67 @@ async function start() {
       It may have been turned off or replaced. Please ask for a new link.</div></div></main>`;
     return;
   }
-  render(data);
+  if (hours) renderHours(data); else render(data);
+}
+
+// ---------------------------------------------------------------------
+// Tasks & Hours (the department's link): same figures as the Tasks & Hours page
+// ---------------------------------------------------------------------
+const hoursFilters = { period: "month", program: "", person: "" };
+function renderHours(d) {
+  const brand = d.brand ?? {};
+  const used = usedPrograms(d);
+  document.title = `Tasks & Hours · ${brand.team_name ?? "Report"}`;
+  root.innerHTML = `
+    <main class="report hours-report">
+      <header class="topbar">
+        <div>
+          <p class="report-brand">${esc([brand.platform_name, brand.team_name].filter(Boolean).join(" · "))}</p>
+          <h1>Tasks &amp; Hours</h1>
+          <p>The team's deliverables, deadlines and time across every program.</p>
+        </div>
+        <div class="top-actions">
+          <span class="muted small">Updated ${esc(new Date(d.generated_at).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }))}</span>
+          <div class="seg seg-sm" role="group" aria-label="Period">
+            ${Object.entries(PERIODS).map(([k, l]) => `<button type="button" data-period="${k}" class="${k === hoursFilters.period ? "on" : ""}">${l}</button>`).join("")}
+          </div>
+          <button class="btn" data-print>Print</button>
+        </div>
+      </header>
+      <details class="card report-legend">
+        <summary>${INFO} How To Read This Report <span class="muted small">Tip: point at any figure to see what it means.</span></summary>
+        <div class="legend-grid">
+          <div><h3>Figures</h3><dl class="legend-list">
+            <div><dt>Hours Logged</dt><dd>Time the team logged on tasks, counted on the days it was worked. Delivered live sessions are added automatically from the Teams reports.</dd></div>
+            <div><dt>Utilization</dt><dd>Hours logged ÷ (working days so far in the period × 8 h). Over 100% means more than a full day's work was logged.</dd></div>
+            <div><dt>Learners Covered</dt><dd>Learners marked present at each live session, from the Teams report or marked by a trainer.</dd></div>
+          </dl></div>
+          <div><h3>Task Statuses</h3><dl class="legend-list">
+            ${Object.entries(T_STATUS).map(([k, x]) => `<div><dt>${swatch(x)}${esc(k)}</dt><dd>${esc(x.text)}</dd></div>`).join("")}
+            <div><dt>N/A</dt><dd>No longer needed. Not counted.</dd></div>
+          </dl></div>
+        </div>
+      </details>
+      <div class="filter-bar" style="margin-top:14px"><div class="filter-chips">
+        ${used.length > 1 ? `<select class="chip-select" data-hf="program" aria-label="Program"><option value="">All Programs</option>${used.map((p) => `<option value="${p.id}">${esc(p.title)}</option>`).join("")}</select>` : ""}
+        <select class="chip-select" data-hf="person" aria-label="Person"><option value="">Everyone</option>${(d.team ?? []).filter((p) => p.is_active).map((p) => `<option value="${p.id}">${esc(p.full_name)}</option>`).join("")}<option value="none">Unassigned</option></select>
+      </div></div>
+      <div data-hours style="margin-top:12px"></div>
+    </main>`;
+  const box = root.querySelector("[data-hours]");
+  const draw = () => { box.innerHTML = hoursView(d, hoursFilters, { linked: false, tip }); };
+  root.querySelector("[data-print]").addEventListener("click", () => print());
+  root.querySelectorAll("[data-period]").forEach((b) => b.addEventListener("click", () => {
+    hoursFilters.period = b.dataset.period;
+    root.querySelectorAll("[data-period]").forEach((x) => x.classList.toggle("on", x === b));
+    draw();
+  }));
+  root.querySelectorAll("[data-hf]").forEach((el) => el.addEventListener("change", () => { hoursFilters[el.dataset.hf] = el.value; draw(); }));
+  box.addEventListener("click", (e) => {
+    const p = e.target.closest("[data-person]");
+    if (p) { hoursFilters.person = p.dataset.person; root.querySelector('[data-hf="person"]').value = p.dataset.person; draw(); }
+  });
+  draw();
 }
 
 function render(d) {
@@ -355,7 +420,7 @@ function journeySection(d) {
 // Projects (and any program's tasks): task list with owners and hours
 // ---------------------------------------------------------------------
 const isOpen = (t) => t.status !== "Done" && t.status !== "N/A";
-const isOverdue = (t) => isOpen(t) && t.due_date && t.due_date < todayKey();
+const isOverdue = (t) => isOpen(t) && t.status !== "On Hold" && t.due_date && t.due_date < todayKey();
 const taskState = (t) => (isOverdue(t) ? "Overdue" : t.status);
 
 function tasksSection(d) {
@@ -367,7 +432,7 @@ function tasksSection(d) {
       <div class="toolbar">
         <input class="input search" type="search" placeholder="Search tasks" data-tf="q">
         <select class="select" data-tf="status"><option value="">All Statuses</option><option value="open">Open</option><option value="overdue">Overdue</option>
-          ${["Not Started", "In Progress", "Done", "Blocked", "N/A"].map((s) => `<option>${s}</option>`).join("")}</select>
+          ${["Not Started", "In Progress", "On Hold", "Blocked", "Done", "N/A"].map((s) => `<option>${s}</option>`).join("")}</select>
         ${owners.length > 1 ? `<select class="select" data-tf="owner"><option value="">All Owners</option>${owners.map((o) => `<option>${esc(o)}</option>`).join("")}</select>` : ""}
         ${cats.length > 1 ? `<select class="select" data-tf="category"><option value="">All Categories</option>${cats.map((c) => `<option>${esc(c)}</option>`).join("")}</select>` : ""}
         <span class="count" data-tcount></span>
@@ -403,7 +468,7 @@ function drawTasks(d) {
   root.querySelector("[data-tkpi]").innerHTML = `
     <div class="kpi-grid">
       ${kpi("Done", "Tasks finished, out of all tasks (N/A tasks aren't counted).", `<b>${done} <small>of ${counted.length}</small></b><span class="muted small">${meter(pct(done, counted.length))}</span>`)}
-      ${kpi("Open", "Tasks not finished yet: not started, in progress or blocked.", `<b>${rows.filter(isOpen).length}</b><span class="muted small">${rows.filter((t) => t.status === "In Progress").length} in progress</span>`)}
+      ${kpi("Open", "Tasks not finished yet: not started, in progress, on hold or blocked.", `<b>${rows.filter(isOpen).length}</b><span class="muted small">${rows.filter((t) => t.status === "In Progress").length} in progress</span>`)}
       ${kpi("Overdue", T_STATUS.Overdue.text, `<b>${overdue}</b><span class="muted small">${blocked} blocked</span>`, overdue || blocked ? "warn" : "")}
       ${d.hours
         ? kpi("Hours Logged", "Time the team logged on these tasks.", `<b>${h(hours)}</b><span class="muted small">across these tasks</span>`)
