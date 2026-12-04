@@ -418,7 +418,7 @@ function compute(d) {
     attempts: attemptsInPeriod.length,
     overdue: count("Overdue"), dueSoon: count("Due Soon"),
     pendingReviews, openMessages,
-    fb: fbPeriod, cloud: wordsOf(responsesInPeriod, d.scaleQs), surveyRate: surveyAssigned ? Math.round((surveyDone / surveyAssigned) * 100) : null,
+    fb: fbPeriod, cloud: wordsOf(responsesInPeriod, d.scaleQs), surveyRate: surveyAssigned ? Math.round((surveyDone / surveyAssigned) * 100) : null, surveyDone, surveyAssigned,
   };
 
   // Raw lists for the Excel file
@@ -652,7 +652,11 @@ function feedbackCard(s) {
       <div class="card-head"><h2>Learner Feedback</h2><span class="muted small">${esc(PERIODS[filters.period])}, from surveys</span></div>
       <div class="fb-rating">
         <b>${fb.rating ?? "–"}<small> / 5</small></b>
-        <div>${stars(fb.rating)}<span class="muted small">Average rating from ${plural(fb.responses, "response")}</span></div>
+        <div>${stars(fb.rating)}<span class="muted small">${!fb.responses
+          ? "No survey responses in this period. Choose a longer period to see earlier ones."
+          : fb.rating == null
+            ? `${plural(fb.responses, "response")} in this period, but none had a star-rating question.`
+            : `Average rating from ${plural(fb.responses, "response")} in this period`}</span></div>
       </div>
       ${fb.nps == null ? "" : `<div class="fb-row">
         <div class="fb-label"><span>Recommendation Score (NPS)</span><b>${fmtNps(fb.nps)}</b></div>
@@ -664,8 +668,9 @@ function feedbackCard(s) {
         <div class="hbar-track"><i style="width:${fb.agree}%"></i></div>
       </div>`}
       <div class="fb-row">
-        <div class="fb-label"><span>Response Rate</span><b>${s.surveyRate == null ? "–" : `${s.surveyRate}%`}</b></div>
+        <div class="fb-label"><span>Response Rate <span class="muted small">· all surveys so far</span></span><b>${s.surveyRate == null ? "–" : `${s.surveyRate}%`}</b></div>
         <div class="hbar-track"><i style="width:${s.surveyRate ?? 0}%"></i></div>
+        ${s.surveyAssigned ? `<p class="muted small" style="margin:4px 0 0">${s.surveyDone} of ${s.surveyAssigned} survey${s.surveyAssigned === 1 ? "" : "s"} assigned to learners have been answered.</p>` : ""}
       </div>
       ${wordCloud(s.cloud)}
     </div>`;
