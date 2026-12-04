@@ -81,7 +81,7 @@ async function loadData() {
     all(() => sb.from("programs").select("id, title, client, program_type, status, start_date, due_date, owner:profiles!programs_owner_id_fkey(full_name)").order("title")),
     all(() => sb.from("enrollments").select("id, program_id, learner_id, due_date_override, enrolled_at, dropped_at, learner:profiles(full_name, email, is_active, department, designation, market, manager)")),
     all(() => sb.from("v_enrollment_progress").select("*")),
-    all(() => sb.from("program_steps").select("id, program_id, position, step_type, title, is_required, passing_score, session_start").order("position")),
+    all(() => sb.from("program_steps").select("id, program_id, position, step_type, title, is_required, passing_score, session_start, due_at").order("position")),
     all(() => sb.from("step_progress").select("enrollment_id, step_id, status, score, started_at, completed_at")),
     all(() => sb.from("assessment_attempts").select("id, enrollment_id, step_id, status, score, max_score, percent, passed, submitted_at, exit_count")),
     all(() => sb.from("uploads").select("enrollment_id, step_id, file_name, status, uploaded_at, reviewed_at, review_comment, reviewer:profiles!uploads_reviewed_by_fkey(full_name)")),
@@ -281,13 +281,28 @@ function compute(d) {
   const surveySteps = steps.filter((s) => s.step_type === "survey");
   const responsesInPeriod = responses.filter((r) => inPeriod(r.submitted_at));
   const fbPeriod = feedbackOf(responsesInPeriod, d.scaleQs);
-  const surveyAssigned = surveySteps.reduce((a, s) => a + assigned(s), 0);
-  const surveyDone = surveySteps.reduce((a, s) => a + stepProgress.filter((p) => p.step_id === s.id && p.status === "completed").length, 0);
+  // Response rate for the same period: a survey counts in the period it was answered in,
+  // or (not answered yet) the period it was due in. All Time counts every survey assigned.
+  let surveyAssigned = 0, surveyDone = 0;
+  const doneSurvey = new Map(stepProgress.filter((p) => p.status === "completed").map((p) => [`${p.enrollment_id}:${p.step_id}`, p]));
+  const now = new Date();
+  for (const s of surveySteps) {
+    for (const e of enrollments) {
+      if (e.program_id !== s.program_id || removed.has(`${e.id}:${s.id}`)) continue;
+      const done = doneSurvey.get(`${e.id}:${s.id}`);
+      if (done) {
+        if (!start || inPeriod(done.completed_at)) { surveyAssigned++; surveyDone++; }
+      } else {
+        const due = s.due_at ?? e.due_date_override ?? programById[s.program_id].due_date;
+        if (!start || (due && inPeriod(due) && new Date(due) <= now)) surveyAssigned++;
+      }
+    }
+  }
   const feedback = [
     { label: "Average Rating", value: fmtRating(fbPeriod.rating), hint: "star questions in surveys" },
     { label: "Recommendation Score", value: fmtNps(fbPeriod.nps), hint: "NPS, from −100 to +100" },
     { label: "Agreement", value: fbPeriod.agree == null ? "–" : `${fbPeriod.agree}%`, hint: "answered Agree or Strongly Agree" },
-    { label: "Survey Responses", value: fbPeriod.responses, hint: peopleFiltered() ? "named answers only (filtered)" : surveyAssigned ? `${Math.round((surveyDone / surveyAssigned) * 100)}% of learners have answered` : "no surveys yet" },
+    { label: "Survey Responses", value: fbPeriod.responses, hint: peopleFiltered() ? "named answers only (filtered)" : surveyAssigned ? `${Math.round((surveyDone / surveyAssigned) * 100)}% response rate in this period` : "no surveys due in this period" },
   ];
   const surveyRows = surveySteps.map((s) => {
     const fb = feedbackOf(responses.filter((r) => r.step_id === s.id), d.scaleQs);
@@ -668,9 +683,11 @@ function feedbackCard(s) {
         <div class="hbar-track"><i style="width:${fb.agree}%"></i></div>
       </div>`}
       <div class="fb-row">
-        <div class="fb-label"><span>Response Rate <span class="muted small">· all surveys so far</span></span><b>${s.surveyRate == null ? "–" : `${s.surveyRate}%`}</b></div>
+        <div class="fb-label"><span>Response Rate</span><b>${s.surveyRate == null ? "–" : `${s.surveyRate}%`}</b></div>
         <div class="hbar-track"><i style="width:${s.surveyRate ?? 0}%"></i></div>
-        ${s.surveyAssigned ? `<p class="muted small" style="margin:4px 0 0">${s.surveyDone} of ${s.surveyAssigned} survey${s.surveyAssigned === 1 ? "" : "s"} assigned to learners have been answered.</p>` : ""}
+        <p class="muted small" style="margin:4px 0 0">${s.surveyAssigned
+          ? `${s.surveyDone} of ${s.surveyAssigned} survey${s.surveyAssigned === 1 ? "" : "s"} answered (surveys answered or due in this period)`
+          : "No surveys were answered or due in this period."}</p>
       </div>
       ${wordCloud(s.cloud)}
     </div>`;
