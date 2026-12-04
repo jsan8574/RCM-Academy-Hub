@@ -65,14 +65,16 @@ const STEP_DONE_RULES = [
 ];
 
 async function start() {
-  // #<key> = one program's report; #hours/<key> = the department's Tasks & Hours
+  // #<key> = one program's report; #hours/<key> = the department's Tasks & Hours;
+  // #dashboard/<key> = the department's Dashboard
   const hash = location.hash.replace(/^#/, "").trim();
-  const hours = hash.startsWith("hours/");
-  const token = hours ? hash.slice(6) : hash;
+  const kind = hash.match(/^(hours|dashboard)\//)?.[1] ?? "";
+  const token = kind ? hash.slice(kind.length + 1) : hash;
+  const rpc = { hours: "hours_report_data", dashboard: "dashboard_report_data" }[kind] ?? "report_data";
   let data = null;
   if (/^[0-9a-f]{64}$/.test(token)) {
     try {
-      const r = await fetch(`${SUPABASE_URL}/rest/v1/rpc/${hours ? "hours_report_data" : "report_data"}`, {
+      const r = await fetch(`${SUPABASE_URL}/rest/v1/rpc/${rpc}`, {
         method: "POST",
         headers: { apikey: SUPABASE_KEY, "content-type": "application/json" },
         body: JSON.stringify({ p_token: token }),
@@ -85,7 +87,11 @@ async function start() {
       It may have been turned off or replaced. Please ask for a new link.</div></div></main>`;
     return;
   }
-  if (hours) renderHours(data); else render(data);
+  if (kind === "dashboard") {
+    document.title = `Training Dashboard · ${data.brand?.team_name ?? "Report"}`;
+    root.innerHTML = '<main class="report dash-report"></main>';
+    (await import("./pages/dashboard.js")).renderSharedDashboard(root.querySelector("main"), data);
+  } else if (kind === "hours") renderHours(data); else render(data);
 }
 
 // ---------------------------------------------------------------------

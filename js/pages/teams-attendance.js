@@ -153,7 +153,7 @@ async function loadContext(program, step) {
   const [{ data: enrolled, error }, { data: progress }, { data: people }, { data: delivery }] = await Promise.all([
     sb.from("enrollments").select("id, learner_id, learner:profiles(full_name, email), enrollment_exclusions(step_id)").eq("program_id", program.id),
     sb.from("step_progress").select("enrollment_id, status").eq("step_id", step.id),
-    sb.from("profiles").select("id, full_name, email, role, is_active"),
+    sb.from("profiles").select("*"),
     sb.from("session_delivery").select("*").eq("step_id", step.id).maybeSingle(),
   ]);
   if (error) throw error;
@@ -175,7 +175,27 @@ function classify(p, ctx, length) {
   const tier = TIERS.find(([min]) => pct >= min)[1];
   if (e) return { kind: tier, tier, pct, e, done: ctx.done.has(e.id) };
   if (/organi[sz]er/i.test(p.role ?? "") || (prof && ["admin", "ld"].includes(prof.role))) return { kind: "staff", tier, pct, prof };
-  return { kind: "not_enrolled", tier, pct, prof: prof?.role === "learner" ? prof : null };
+  return { kind: "not_enrolled", tier, pct, prof: prof ?? null };
+}
+
+// People in the report who aren't in People yet are added as drafts: no login, no password.
+// Staff fill in their details first (People → Complete Details), then create a login.
+const EMAIL_OK = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+async function addDrafts(rows, ctx) {
+  const seen = new Set();
+  const fresh = rows.filter((p) => {
+    const email = String(p.email ?? "").toLowerCase();
+    if (!EMAIL_OK.test(email) || seen.has(email) || ctx.profileBy.has(email) || /organi[sz]er/i.test(p.role ?? "")) return false;
+    seen.add(email);
+    return true;
+  });
+  if (!fresh.length) return 0;
+  let added = 0;
+  for (const p of fresh) {   // one at a time, so someone already in another department doesn't stop the rest
+    const { error } = await sb.from("profiles").insert({ full_name: (p.full_name || p.email).trim(), email: p.email.toLowerCase(), role: "learner", is_draft: true });
+    if (!error) added++;
+  }
+  return added;
 }
 
 const ORDER = ["not_enrolled", "present", "partial", "brief", "low", "staff"];
@@ -278,9 +298,11 @@ export function importTeamsReport(program, step, after) {
 function reviewImport(program, step, { people, actual }, ctx, fileName, after) {
   const sched = Math.round(scheduledOf(step) * 10) / 10;
   const variance = Math.abs(actual.minutes - sched) > VARIANCE_MIN;
-  // Trainers who delivered it: staff in the report, else the program owner
-  const inReport = new Set(people.map((p) => p.email));
-  let picked = ctx.team.filter((s) => inReport.has(String(s.email ?? "").toLowerCase())).map((s) => s.id);
+  // Trainers who delivered it: staff who ran the meeting (Organizer / Presenter in the report),
+  // else the program owner. Other staff who joined (e.g. a manager sitting in) aren't ticked.
+  const staffBy = new Map(ctx.team.map((s) => [String(s.email ?? "").toLowerCase(), s.id]));
+  const ran = people.filter((p) => /organi[sz]er|presenter/i.test(p.role ?? "") && staffBy.has(p.email)).map((p) => staffBy.get(p.email));
+  let picked = [...new Set(ran)];
   if (!picked.length && program.owner_id) picked = [program.owner_id];
 
   const { form, close } = openModal({
@@ -294,7 +316,7 @@ function reviewImport(program, step, { people, actual }, ctx, fileName, after) {
           <span>The session ran ${diffText(actual.minutes, sched)} than scheduled. Confirm why, and which length attendance is measured against. Nobody is marked attended until this is confirmed.</span>
           ${confirmFields(actual.minutes, sched)}
         </div>` : ""}
-      <div class="field">Delivered By <span class="hint" style="display:inline">· their delivered hours (${fmtMin(actual.minutes)}) go to Tasks & Hours</span>
+      <div class="field">Delivered By <span class="hint" style="display:inline">· tick only who taught. Their delivered hours (${fmtMin(actual.minutes)}) go to Tasks & Hours. Anyone sitting in to observe gets none.</span>
         <div class="ta-team">${ctx.team.map((s) => `<label class="check"><input type="checkbox" name="trainer" value="${s.id}" ${picked.includes(s.id) ? "checked" : ""}> ${esc(s.full_name)}</label>`).join("") || '<span class="muted small">No Admin or Trainer accounts found.</span>'}</div>
       </div>
       <p class="muted small" style="margin:0">${RULES}</p>
@@ -354,12 +376,17 @@ function reviewImport(program, step, { people, actual }, ctx, fileName, after) {
 // The saved report: delivery, confirmation, attendance, enrolling
 // ---------------------------------------------------------------------
 export async function showTeamsReport(program, step, after) {
-  const [{ data: rows, error }, ctx] = await Promise.all([
+  let [{ data: rows, error }, ctx] = await Promise.all([
     sb.from("session_attendance").select("*, importer:profiles!session_attendance_imported_by_fkey(full_name)").eq("step_id", step.id).order("full_name"),
     loadContext(program, step),
   ]);
   if (error) return toast(error.message, "err");
   if (!rows?.length) return toast("No Teams report has been imported for this session yet.", "err");
+  const drafted = ctx.profileBy.size && "is_draft" in [...ctx.profileBy.values()][0] ? await addDrafts(rows, ctx) : 0;
+  if (drafted) {
+    ctx = await loadContext(program, step);
+    toast(`${drafted} new ${drafted === 1 ? "person" : "people"} added to People as ${drafted === 1 ? "a draft" : "drafts"}. Fill in their details there before creating a login.`);
+  }
   const d = ctx.delivery;
   const pending = d?.status === "needs_confirmation";
   const length = d ? Number(d.basis_minutes ?? d.scheduled_minutes) : lengthFrom(rows[0].required_minutes);
@@ -385,16 +412,22 @@ export async function showTeamsReport(program, step, after) {
           <div><button type="button" class="btn primary" data-confirm>Confirm And Mark Attendance</button></div>
         </div>` : d && d.status === "confirmed" ? `<details class="ta-change"><summary>Change The Reason Or Length</summary>
           <div class="ta-confirm">${confirmFields(act, sched, d)}<div><button type="button" class="btn" data-confirm>Save Change</button></div></div></details>` : ""}
+      ${d ? `<details class="ta-change" data-trainers-box><summary>Delivered By: ${esc(d.trainer_ids?.length ? d.trainer_ids.map(nameOf).join(", ") : "Nobody Ticked")}</summary>
+          <div class="ta-confirm">
+            <span class="muted small">Tick only who taught. Their delivered hours go to Tasks &amp; Hours. Anyone sitting in to observe gets none.</span>
+            <div class="ta-team">${ctx.team.map((s) => `<label class="check"><input type="checkbox" name="delivered" value="${s.id}" ${d.trainer_ids?.includes(s.id) ? "checked" : ""}> ${esc(s.full_name)}</label>`).join("") || '<span class="muted small">No Admin or Trainer accounts found.</span>'}</div>
+            <div><button type="button" class="btn" data-save-trainers>Save Delivered By</button></div>
+          </div></details>` : ""}
       <p class="muted small" style="margin:0">${RULES}</p>
       ${chips(counts)}
-      ${counts.not_enrolled ? `<div class="notice info" style="margin:0">${counts.not_enrolled} ${counts.not_enrolled === 1 ? "person isn't" : "people aren't"} listed as enrolled. Enroll them (or add them in People first, then enroll). If they were present, their attendance updates automatically. Until then they don't count toward completion or the dashboards.</div>` : ""}
+      ${counts.not_enrolled ? `<div class="notice info" style="margin:0">${counts.not_enrolled} ${counts.not_enrolled === 1 ? "person isn't" : "people aren't"} listed as enrolled. Enroll them here. Anyone new was added to People as a draft (no login yet): fill in their details there, then create a login. If they were present, their attendance updates automatically once enrolled. Until then they don't count toward completion or the dashboards.</div>` : ""}
       <div class="table-wrap" style="max-height:44vh"><table class="data">
         <thead><tr><th>Name</th><th>In Meeting</th><th>Status</th><th></th></tr></thead>
         <tbody data-report>${list.map(({ p, c }) => `
           <tr><td class="name"><strong>${esc(p.full_name)}</strong><span>${esc(p.email || "No email in report")}</span></td>
             <td style="white-space:nowrap">${timeCell(p, c)}</td><td>${statusCell(c)}</td>
             <td class="actions">${c.kind === "not_enrolled"
-              ? c.prof ? `<button type="button" class="btn sm primary" data-enroll="${c.prof.id}">Enroll</button>` : '<a class="btn sm" href="#/people">Add In People</a>'
+              ? c.prof ? `${c.prof.is_draft ? '<span class="pill warn" title="Fill in their details in People, then create a login">Draft</span> ' : ""}<button type="button" class="btn sm primary" data-enroll="${c.prof.id}">Enroll</button>` : '<a class="btn sm" href="#/people">Add In People</a>'
               : ""}</td></tr>`).join("")}
           ${absent.map((e) => `<tr><td class="name"><strong>${esc(e.learner?.full_name ?? "")}</strong><span>${esc(e.learner?.email ?? "")}</span></td><td>–</td>
             <td><span class="pill ${STATUS.absent[1]}">${STATUS.absent[0]}</span>${ctx.done.has(e.id) ? ' <span class="muted small">· Marked Attended By Staff</span>' : ""}</td><td></td></tr>`).join("")}
@@ -413,6 +446,18 @@ export async function showTeamsReport(program, step, after) {
     });
     if (err) { ev.target.disabled = false; return toast(err.message, "err"); }
     toast(`Confirmed. ${data?.marked ?? 0} learner${data?.marked === 1 ? "" : "s"} marked present.`);
+    reopen();
+  });
+
+  form.querySelector("[data-save-trainers]")?.addEventListener("click", async (ev) => {
+    const ids = [...form.querySelectorAll("[name=delivered]:checked")].map((c) => c.value);
+    ev.target.disabled = true;
+    const { error: err } = await sb.rpc("set_session_trainers", { p_step: step.id, p_trainers: ids });
+    if (err) {
+      ev.target.disabled = false;
+      return toast(/set_session_trainers|schema cache/i.test(err.message) ? "Run database update 31 first." : err.message, "err");
+    }
+    toast(ids.length ? "Saved. Delivered hours now go only to the people ticked." : "Saved. No delivered hours are logged for this session.");
     reopen();
   });
 

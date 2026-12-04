@@ -13,9 +13,9 @@ export async function renderTasksDashboard(main) {
   main.innerHTML = `
     <header class="topbar">
       <div><h1>Tasks &amp; Hours</h1><p>The team's deliverables, deadlines and time across every program.</p></div>
-      <div class="top-actions"><button class="btn" data-share>${icons.link} Share Report</button><div class="seg seg-sm" role="group" aria-label="Period">
+      <div class="top-actions"><div class="seg seg-sm" role="group" aria-label="Period">
         ${Object.entries(PERIODS).map(([k, l]) => `<button type="button" data-period="${k}" class="${k === filters.period ? "on" : ""}">${l}</button>`).join("")}
-      </div></div>
+      </div><button type="button" class="share-link" data-share>${icons.share} Share Report</button></div>
     </header>
     <div class="filter-bar"><span class="filter-label">${icons.filter}Filter</span><div class="filter-chips">
       <select class="chip-select" data-f="program" aria-label="Program"><option value="">All Programs</option></select>

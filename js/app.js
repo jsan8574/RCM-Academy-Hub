@@ -35,7 +35,13 @@ const PAGES = {
   preview:   { title: "Learner View", icon: icons.eye,       roles: STAFF,       render: renderPreview, hidden: true, navAs: "programs" },
 };
 
-const allowedPages = () => Object.entries(PAGES).filter(([, p]) => p.roles.includes(me.role));
+const RAIL_KEY = "hub:menu-collapsed";
+// Trainers, Admins and Leaders enrolled in a program also get My Learning (last in their menu)
+let hasLearning = false;
+const allowedPages = () => {
+  const list = Object.entries(PAGES).filter(([k, p]) => p.roles.includes(me.role) || (k === "home" && hasLearning));
+  return me.role === "learner" ? list : [...list.filter(([k]) => k !== "home"), ...list.filter(([k]) => k === "home")];
+};
 
 // ---------------------------------------------------------------------
 // Start-up
@@ -70,6 +76,11 @@ async function enter() {
     return showSignIn(`Your account isn't set up for ${brand.platform}, or it has been deactivated. Please contact the ${team()}.`);
   }
   me = profile;
+  hasLearning = false;
+  if (me.role !== "learner") {
+    const { count } = await sb.from("enrollments").select("id", { count: "exact", head: true }).eq("learner_id", me.id).is("dropped_at", null);
+    hasLearning = count > 0;
+  }
   await loadBrand();   // this person's department names
   if (me.must_change_password) return showNewPassword();
   showApp();
@@ -215,32 +226,59 @@ async function saveNewPassword(form) {
 // ---------------------------------------------------------------------
 function showApp() {
   const nav = allowedPages().filter(([, p]) => !p.hidden)
-    .map(([key, p]) => `<a href="#/${key}" data-page="${key}">${p.icon}<span>${esc(p.title)}</span>${p.badge ? `<b class="count" data-badge="${p.badge}" hidden></b>` : ""}</a>`)
+    .map(([key, p]) => `<a href="#/${key}" data-page="${key}" data-hint="${esc(p.title)}">${p.icon}<span>${esc(p.title)}</span>${p.badge ? `<b class="count" data-badge="${p.badge}" hidden></b>` : ""}</a>`)
     .join("");
+  const initials = (me.full_name || me.email).split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0].toUpperCase()).join("");
+  const rail = localStorage.getItem(RAIL_KEY) === "1";
 
   root.innerHTML = `
-    <div class="app">
+    <div class="app ${rail ? "rail" : ""}">
       <aside class="sidebar">
         <div class="brand">
           <div class="brand-mark">${icons.brand}</div>
-          <div><strong>${brand.platform}</strong><span>${me.is_super_admin ? "Super Admin" : esc(ROLE_LABEL[me.role])}</span></div>
+          <div class="brand-text"><strong>${brand.platform}</strong><span>${me.is_super_admin ? "Super Admin" : esc(ROLE_LABEL[me.role])}</span></div>
+          <button type="button" class="side-toggle" data-side-toggle aria-label="${rail ? "Expand Menu" : "Collapse Menu"}" data-hint="${rail ? "Expand Menu" : "Collapse Menu"}">${icons.sidebar}</button>
         </div>
         ${me.is_super_admin ? `<label class="dept-switch"><span>Department</span>
           <select class="select" data-dept><option>${esc(brand.team)}</option></select></label>` : ""}
         <nav class="nav">${nav}</nav>
         <div class="sidebar-foot">
-          <strong>${esc(me.full_name)}</strong>
-          ${esc(me.email)}
-          <div class="links">
-            <button class="link-btn" data-changepass>Change Password</button>
-            ${me.role === "admin" ? '<button class="link-btn" data-orgsettings>Organization Settings</button>' : ""}
-            ${me.is_super_admin ? '<button class="link-btn" data-departments>Departments</button>' : ""}
-            <button class="link-btn" data-signout>Sign Out</button>
+          <div class="me-row">
+            <span class="avatar" aria-hidden="true">${esc(initials)}</span>
+            <div class="me-text"><strong>${esc(me.full_name)}</strong><span>${esc(me.email)}</span></div>
+            <button type="button" class="gear-btn" data-settings aria-haspopup="true" aria-expanded="false" aria-label="Settings" data-hint="Settings">${icons.gear}</button>
+          </div>
+          <div class="foot-pop" role="menu" hidden>
+            <div class="foot-pop-head"><strong>${esc(me.full_name)}</strong><span>${esc(me.email)}</span></div>
+            <button type="button" role="menuitem" data-changepass>${icons.lock} Change Password</button>
+            ${me.role === "admin" ? `<button type="button" role="menuitem" data-orgsettings>${icons.gear} Organization Settings</button>` : ""}
+            ${me.is_super_admin ? `<button type="button" role="menuitem" data-departments>${icons.people} Departments</button>` : ""}
+            <hr>
+            <button type="button" role="menuitem" data-signout>${icons.logout} Sign Out</button>
           </div>
         </div>
       </aside>
       <main id="page"></main>
     </div>`;
+
+  // Collapse the menu to icons (remembered on this computer)
+  const app = root.querySelector(".app");
+  root.querySelector("[data-side-toggle]").addEventListener("click", (e) => {
+    const on = app.classList.toggle("rail");
+    localStorage.setItem(RAIL_KEY, on ? "1" : "0");
+    const label = on ? "Expand Menu" : "Collapse Menu";
+    e.currentTarget.setAttribute("aria-label", label);
+    e.currentTarget.dataset.hint = label;
+  });
+
+  // Settings pop-up: Change Password, Organization Settings, Departments, Sign Out
+  const gear = root.querySelector("[data-settings]");
+  const pop = root.querySelector(".foot-pop");
+  const setPop = (open) => { pop.hidden = !open; gear.setAttribute("aria-expanded", String(open)); gear.classList.toggle("on", open); };
+  gear.addEventListener("click", (e) => { e.stopPropagation(); setPop(pop.hidden); });
+  document.addEventListener("click", (e) => { if (!pop.hidden && !pop.contains(e.target)) setPop(false); });
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !pop.hidden) setPop(false); });
+  pop.addEventListener("click", (e) => { if (e.target.closest("button")) setPop(false); });
 
   root.querySelector("[data-signout]").addEventListener("click", () => sb.auth.signOut());
   root.querySelector("[data-changepass]").addEventListener("click", changePassword);

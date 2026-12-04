@@ -36,6 +36,7 @@ export async function renderPeople(main, ctx) {
       <select class="select" data-f="status">
         <option value="active">Active</option>
         <option value="inactive">Deactivated</option>
+        <option value="draft">Drafts (Details Needed)</option>
         <option value="">Active And Deactivated</option>
       </select>
       <select class="select" data-f="market"></select>
@@ -56,10 +57,10 @@ export async function renderPeople(main, ctx) {
 }
 
 async function load(main) {
-  const { data, error } = await sb
-    .from("profiles")
-    .select("id, email, full_name, role, is_active, must_change_password, user_id, created_at, department, designation, market, manager, manager_email")
-    .order("full_name");
+  const cols = "id, email, full_name, role, is_active, must_change_password, user_id, created_at, department, designation, market, manager, manager_email";
+  let { data, error } = await sb.from("profiles").select(`${cols}, is_draft`).order("full_name");
+  // Before database update 31 there are no drafts
+  if (error && /is_draft/.test(error.message)) ({ data, error } = await sb.from("profiles").select(cols).order("full_name"));
   if (error) {
     main.querySelector("#people-list").innerHTML =
       `<div class="empty"><div><strong>Couldn't Load People</strong>${esc(error.message)}</div></div>`;
@@ -89,7 +90,7 @@ function draw(main) {
     (!filters.role || p.role === filters.role) &&
     (!filters.market || p.market === filters.market) &&
     (!filters.department || p.department === filters.department) &&
-    (filters.status === "" || (filters.status === "active") === p.is_active));
+    (filters.status === "" || (filters.status === "draft" ? p.is_draft : (filters.status === "active") === p.is_active)));
 
   main.querySelector(".count").textContent = `${shown.length} of ${people.length}`;
   const list = main.querySelector("#people-list");
@@ -110,7 +111,9 @@ function draw(main) {
 
 function row(p) {
   const self = p.id === me.id;
-  const signIn = !p.user_id
+  const signIn = p.is_draft
+    ? '<span class="pill warn" title="Added from a Teams report. Fill in their details, then create a login.">Draft · Details Needed</span>'
+    : !p.user_id
     ? '<span class="pill crit">No Login</span>'
     : p.must_change_password
       ? '<span class="pill warn">Temporary Password</span>'
@@ -134,9 +137,10 @@ function row(p) {
 
 function actionsMenu(p, self) {
   const items = [
-    !p.user_id && ["create_login", "Create Login"],
+    p.is_draft && ["details", "Complete Details"],
+    !p.user_id && !p.is_draft && ["create_login", "Create Login"],
     p.user_id && ["reset", "Reset Password"],
-    ["details", "Edit Details"],
+    !p.is_draft && ["details", "Edit Details"],
     ["email", "Change Email"],
     isAdmin() && !self && ["role", "Change Role"],
     !self && (p.is_active ? ["deactivate", "Deactivate"] : ["reactivate", "Reactivate"]),
@@ -432,15 +436,17 @@ function resetPassword(p, main) {
 
 function editDetails(p, main) {
   const { form } = openModal({
-    title: `Edit Details For ${p.full_name}`,
+    title: p.is_draft ? `Complete Details For ${p.full_name}` : `Edit Details For ${p.full_name}`,
+    intro: p.is_draft ? "Added as a draft from a Teams report. Check their name and fill in their details. Then use <b>Create Login</b> to give them a temporary password." : "",
     body: `<label class="field">Full Name <input class="input" name="full_name" value="${esc(p.full_name)}" required></label>
            ${detailFields(p)}`,
+    submitLabel: p.is_draft ? "Save Details" : undefined,
     onSubmit: async (f) => {
       const full_name = f.full_name.value.trim();
       if (!full_name) throw new Error("Please enter a name.");
       const details = readDetails(f, p.role === "learner");
-      await saveDetails(p.id, { full_name, ...details });
-      toast("Details updated.");
+      await saveDetails(p.id, { full_name, ...details, ...(p.is_draft ? { is_draft: false } : {}) });
+      toast(p.is_draft ? "Details saved. Create a login when they're ready to sign in." : "Details updated.");
       await load(main);
     },
   });

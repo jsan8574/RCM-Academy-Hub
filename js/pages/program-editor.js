@@ -2,7 +2,7 @@
 import { sb } from "../supabase.js";
 import { brand, team,
   esc, toast, openModal, actionMenu, icons, stepIcon, statusPill, fmtDate, fmtDateTime, toLocalInput, fromLocalInput,
-  PROGRAM_TYPE, TRAINING_TYPE, isProject, PROGRAM_STATUS, STEP_TYPE, LIBS, loadScript, downloadBlob, safeName, learningMinutes,
+  PROGRAM_TYPE, TRAINING_TYPE, isProject, PROGRAM_STATUS, STEP_TYPE, LIBS, loadScript, downloadBlob, safeName, learningMinutes, ROLE_LABEL,
 } from "../ui.js";
 import { loadWindowHosts, canTrack } from "../module-window.js";
 import { renderFormBuilder } from "./form-builder.js";
@@ -97,11 +97,14 @@ export async function renderProgramEditor(main, ctx) {
       <div class="top-actions">
         ${(project ? PROJECT_NEXT : NEXT_STATUS)[program.status].map(([to, label], i) =>
           `<button class="btn ${i === 0 ? "primary" : ""}" data-status="${to}">${label}</button>`).join("")}
-        ${project ? "" : `<a class="btn" href="#/preview/new/${id}">${icons.eye} Preview As Learner</a>`}
-        <button class="btn" data-share>${icons.link} Share Report</button>
         ${program.status === "completed" && !project ? `<button class="btn primary" data-archive>${icons.archive} Close &amp; Archive</button>` : ""}
-        ${project ? "" : `<button class="btn" data-duplicate>Duplicate</button>`}
-        ${canDelete ? `<button class="btn danger" data-delete>${icons.trash} Delete</button>` : ""}
+        ${project && !canDelete ? "" : actionMenu([
+          project ? null : { label: "Preview As Learner", href: `#/preview/new/${id}` },
+          project ? null : { label: "Duplicate", attrs: "data-duplicate" },
+          canDelete && !project ? { divider: true } : null,
+          canDelete ? { label: "Delete", attrs: "data-delete", danger: true } : null,
+        ], "More program actions")}
+        <button type="button" class="share-link" data-share>${icons.share} Share Report</button>
       </div>
     </header>
     <nav class="tabs">
@@ -1287,10 +1290,13 @@ async function customizeSteps(enrollment, steps, reload) {
 
 async function enrollLearners(program, enrolled, reload) {
   const taken = new Set(enrolled.map((e) => e.learner_id));
-  const { data: learners, error } = await sb.from("profiles").select("id, full_name, email, department, market, manager")
-    .eq("role", "learner").eq("is_active", true).order("full_name");
+  // Anyone active can be enrolled: learners, and also Trainers, Admins and Leaders who take part
+  const { data: learners, error } = await sb.from("profiles").select("id, full_name, email, role, department, market, manager")
+    .eq("is_active", true).order("full_name");
   if (error) return toast(error.message, "err");
   const available = learners.filter((l) => !taken.has(l.id));
+  const others = available.filter((l) => l.role !== "learner").length;
+  const ROLE_PILL = { admin: "prog", ld: "teal", leader: "warn" };
 
   const { form } = openModal({
     title: "Enroll Learners",
@@ -1300,13 +1306,14 @@ async function enrollLearners(program, enrolled, reload) {
       <div class="toolbar" style="margin:0">
         <input class="input search" type="search" placeholder="Search name, email, department, market, manager" data-search>
         <label class="check"><input type="checkbox" data-all> Select All Shown</label>
+        ${others ? `<label class="check" title="Trainers, Admins and Leaders can take programs too. They keep their own role and access."><input type="checkbox" data-others> Include Trainers, Admins &amp; Leaders</label>` : ""}
         <span class="count" data-picked>0 selected</span>
       </div>
       <div class="checklist">
         ${available.map((l) => `
-          <label class="check-row" data-text="${esc([l.full_name, l.email, l.department, l.market, l.manager].join(" ").toLowerCase())}">
+          <label class="check-row" data-text="${esc([l.full_name, l.email, l.department, l.market, l.manager, ROLE_LABEL[l.role]].join(" ").toLowerCase())}" ${l.role === "learner" ? "" : "data-other hidden"}>
             <input type="checkbox" value="${l.id}">
-            <span><strong>${esc(l.full_name)}</strong><span class="muted">${esc([l.email, l.department, l.market].filter(Boolean).join(" · "))}</span></span>
+            <span><strong>${esc(l.full_name)}${l.role === "learner" ? "" : ` <span class="pill ${ROLE_PILL[l.role] ?? ""}">${esc(ROLE_LABEL[l.role])}</span>`}</strong><span class="muted">${esc([l.email, l.department, l.market].filter(Boolean).join(" · "))}</span></span>
           </label>`).join("")}
       </div>` : '<div class="empty"><div><strong>Everyone Is Already Enrolled</strong>Create new learner accounts on the People page.</div></div>',
     submitLabel: available.length ? "Enroll Selected" : "",
@@ -1325,10 +1332,18 @@ async function enrollLearners(program, enrolled, reload) {
   const rows = [...form.querySelectorAll(".check-row")];
   const picked = form.querySelector("[data-picked]");
   const count = () => { picked.textContent = `${form.querySelectorAll(".checklist input:checked").length} selected`; };
-  form.querySelector("[data-search]").addEventListener("input", (e) => {
-    const q = e.target.value.trim().toLowerCase();
-    rows.forEach((r) => { r.hidden = q && !r.dataset.text.includes(q); });
-  });
+  const othersBox = form.querySelector("[data-others]");
+  const filter = () => {
+    const q = form.querySelector("[data-search]").value.trim().toLowerCase();
+    rows.forEach((r) => {
+      const off = r.hasAttribute("data-other") && !othersBox?.checked;
+      r.hidden = off || (q && !r.dataset.text.includes(q));
+      if (off) r.querySelector("input").checked = false;
+    });
+    count();
+  };
+  form.querySelector("[data-search]").addEventListener("input", filter);
+  othersBox?.addEventListener("change", filter);
   form.querySelector("[data-all]").addEventListener("change", (e) => {
     rows.filter((r) => !r.hidden).forEach((r) => { r.querySelector("input").checked = e.target.checked; });
     count();

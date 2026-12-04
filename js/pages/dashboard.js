@@ -1,6 +1,5 @@
 // Trainer Dashboard: overall, by program, by learner and by step, for a chosen period,
 // with Excel and PDF exports of exactly what's on screen.
-import { sb } from "../supabase.js";
 import { brand,
   esc, toast, icons, fmtDate, statusPill, PROGRAM_TYPE, TRAINING_TYPE, PROGRAM_STATUS, STEP_TYPE,
   LIBS, loadScript, safeName,
@@ -16,15 +15,20 @@ const NOT_SET = "Not Set";
 const peopleFiltered = () => Object.keys(GROUPS).some((k) => filters[k]);
 const DAY = 86400000;
 const today = () => new Date().toLocaleDateString("en-CA"); // 2026-11-04, local time
+// The database client loads only when signed in (the leadership link gets its data another way)
+const db = async () => (await import("../supabase.js")).sb;
+// true on the leadership link: no emails, no links into the portal, nothing to act on
+let shared = false;
 
 // ---------------------------------------------------------------------
 // Data
 // ---------------------------------------------------------------------
 // Supabase returns at most 1,000 rows per request, so read in pages
 async function all(build) {
+  const sb = await db();
   const rows = [];
   for (let from = 0; ; from += 1000) {
-    const { data, error } = await build().range(from, from + 999);
+    const { data, error } = await build(sb).range(from, from + 999);
     if (error) throw error;
     rows.push(...data);
     if (data.length < 1000) return rows;
@@ -45,6 +49,7 @@ function watchLiveNow(box) {
     return m < 1 ? "Just Now" : m < 60 ? `${m} Min` : `${Math.floor(m / 60)} Hr ${m % 60} Min`;
   };
   const draw = async () => {
+    const sb = await db();
     const { data, error } = await sb.from("learner_presence")
       .select("profile_id, program_id, step_id, page, visible, page_since, last_seen, program:programs(title), step:program_steps(title), learner:profiles(full_name, email, role)")
       .gte("last_seen", new Date(Date.now() - 90000).toISOString())
@@ -78,23 +83,23 @@ function watchLiveNow(box) {
 
 async function loadData() {
   const [programs, enrollments, progress, steps, stepProgress, attempts, uploads, threads, exclusions, responses, scaleQs, testEvents, deliveries, sessionRows, credited, stepTimes, standards] = await Promise.all([
-    all(() => sb.from("programs").select("id, title, client, program_type, status, start_date, due_date, owner:profiles!programs_owner_id_fkey(full_name)").order("title")),
-    all(() => sb.from("enrollments").select("id, program_id, learner_id, due_date_override, enrolled_at, dropped_at, learner:profiles(full_name, email, is_active, department, designation, market, manager)")),
-    all(() => sb.from("v_enrollment_progress").select("*")),
-    all(() => sb.from("program_steps").select("id, program_id, position, step_type, title, is_required, passing_score, session_start, due_at").order("position")),
-    all(() => sb.from("step_progress").select("enrollment_id, step_id, status, score, started_at, completed_at")),
-    all(() => sb.from("assessment_attempts").select("id, enrollment_id, step_id, status, score, max_score, percent, passed, submitted_at, exit_count")),
-    all(() => sb.from("uploads").select("enrollment_id, step_id, file_name, status, uploaded_at, reviewed_at, review_comment, reviewer:profiles!uploads_reviewed_by_fkey(full_name)")),
-    all(() => sb.from("message_threads").select("id, program_id, status")),
-    all(() => sb.from("enrollment_exclusions").select("enrollment_id, step_id")),
-    all(() => sb.from("survey_responses").select("step_id, respondent_id, answers, submitted_at")),
-    all(() => sb.from("assessment_questions").select("id, step_id, qtype").in("qtype", ["rating", "likert", "nps", "text", "paragraph"])),
-    all(() => sb.from("assessment_events").select("attempt_id, kind, seconds_away, created_at").order("created_at")),
-    all(() => sb.from("session_delivery").select("step_id, status, scheduled_minutes, actual_minutes, actual_start, trainer_ids")).catch(() => []),
-    all(() => sb.from("session_attendance").select("step_id, email, minutes")).catch(() => []),
-    all(() => sb.from("step_progress").select("enrollment_id, step_id, credited_minutes").not("credited_minutes", "is", null)).catch(() => []),
-    all(() => sb.from("step_time").select("enrollment_id, step_id, active_seconds")).catch(() => []),
-    all(() => sb.from("program_steps").select("id, standard_minutes").not("standard_minutes", "is", null)).catch(() => []),
+    all((sb) => sb.from("programs").select("id, title, client, program_type, status, start_date, due_date, owner:profiles!programs_owner_id_fkey(full_name)").order("title")),
+    all((sb) => sb.from("enrollments").select("id, program_id, learner_id, due_date_override, enrolled_at, dropped_at, learner:profiles(full_name, email, is_active, department, designation, market, manager)")),
+    all((sb) => sb.from("v_enrollment_progress").select("*")),
+    all((sb) => sb.from("program_steps").select("id, program_id, position, step_type, title, is_required, passing_score, session_start, due_at").order("position")),
+    all((sb) => sb.from("step_progress").select("enrollment_id, step_id, status, score, started_at, completed_at")),
+    all((sb) => sb.from("assessment_attempts").select("id, enrollment_id, step_id, status, score, max_score, percent, passed, submitted_at, exit_count")),
+    all((sb) => sb.from("uploads").select("enrollment_id, step_id, file_name, status, uploaded_at, reviewed_at, review_comment, reviewer:profiles!uploads_reviewed_by_fkey(full_name)")),
+    all((sb) => sb.from("message_threads").select("id, program_id, status")),
+    all((sb) => sb.from("enrollment_exclusions").select("enrollment_id, step_id")),
+    all((sb) => sb.from("survey_responses").select("step_id, respondent_id, answers, submitted_at")),
+    all((sb) => sb.from("assessment_questions").select("id, step_id, qtype").in("qtype", ["rating", "likert", "nps", "text", "paragraph"])),
+    all((sb) => sb.from("assessment_events").select("attempt_id, kind, seconds_away, created_at").order("created_at")),
+    all((sb) => sb.from("session_delivery").select("step_id, status, scheduled_minutes, actual_minutes, actual_start, trainer_ids")).catch(() => []),
+    all((sb) => sb.from("session_attendance").select("step_id, email, minutes")).catch(() => []),
+    all((sb) => sb.from("step_progress").select("enrollment_id, step_id, credited_minutes").not("credited_minutes", "is", null)).catch(() => []),
+    all((sb) => sb.from("step_time").select("enrollment_id, step_id, active_seconds")).catch(() => []),
+    all((sb) => sb.from("program_steps").select("id, standard_minutes").not("standard_minutes", "is", null)).catch(() => []),
   ]);
   // Projects are task lists without learners; they live on Tasks & Hours, not here
   return { programs: programs.filter((p) => p.program_type !== "project"), enrollments, progress, steps, stepProgress, attempts, uploads, threads, exclusions, responses, scaleQs, testEvents, deliveries, sessionRows, credited, stepTimes, standards };
@@ -525,14 +530,44 @@ export async function renderDashboard(main, ctx) {
           ${Object.entries(PERIODS).map(([k, l]) => `<button type="button" data-period="${k}" class="${k === filters.period ? "on" : ""}">${l}</button>`).join("")}
         </div>
         <div class="menu export-menu">
-          <button class="btn sm subtle" data-export aria-haspopup="true">${icons.download} Export <span class="caret">▾</span></button>
+          <button type="button" class="share-link" data-export aria-haspopup="true">${icons.share} Share <span class="caret">▾</span></button>
           <div class="menu-list">
-            <button data-excel><b>Excel Workbook</b><span>Every table, one sheet each</span></button>
+            <button data-excel><b>Export Excel</b><span>Every table, one sheet each</span></button>
             <button data-pdf><b>PDF Report</b><span>A formatted summary to share</span></button>
+            <button data-leaders><b>Share Link For Leadership</b><span>The live, interactive dashboard. No sign-in needed</span></button>
           </div>
         </div>
       </div>
     </header>
+    ${filterBar()}
+    <section class="card live-box" data-live-now><div class="muted">Checking who is online…</div></section>
+    <div id="dash"><div class="empty"><div>Loading…</div></div></div>`;
+  watchLiveNow(main.querySelector("[data-live-now]"));
+  shared = false;
+
+  let data;
+  try {
+    data = await loadData();
+  } catch (err) {
+    main.querySelector("#dash").innerHTML = `<div class="empty"><div><strong>Couldn't Load The Dashboard</strong>${esc(err.message)}</div></div>`;
+    return;
+  }
+  const viewNow = mountDashboard(main, data);
+
+  // Share menu: Excel, PDF, or the leadership link
+  const exportMenu = main.querySelector(".export-menu");
+  const exportBtn = main.querySelector("[data-export]");
+  exportBtn.addEventListener("click", (e) => { e.stopPropagation(); exportMenu.classList.toggle("open"); });
+  document.addEventListener("click", (e) => { if (!exportMenu.contains(e.target)) exportMenu.classList.remove("open"); });
+  main.querySelector("[data-excel]").addEventListener("click", () => { exportMenu.classList.remove("open"); runExport(exportBtn, () => exportExcel(viewNow(), data, ctx.me)); });
+  main.querySelector("[data-pdf]").addEventListener("click", () => { exportMenu.classList.remove("open"); runExport(exportBtn, () => exportPdf(viewNow(), data, ctx.me)); });
+  main.querySelector("[data-leaders]").addEventListener("click", async () => {
+    exportMenu.classList.remove("open");
+    (await import("./report-link.js")).shareDashboardReport();
+  });
+}
+
+const filterBar = () => `
     <div class="filter-bar">
       <span class="filter-label">${icons.filter}Filter</span>
       <div class="filter-chips">
@@ -545,19 +580,11 @@ export async function renderDashboard(main, ctx) {
         ${Object.keys(GROUPS).map((k) => `<select class="chip-select" data-f="${k}" aria-label="${GROUPS[k]}"></select>`).join("")}
         <button type="button" class="clear-filters" data-clear hidden>Clear Filters</button>
       </div>
-    </div>
-    <section class="card live-box" data-live-now><div class="muted">Checking who is online…</div></section>
-    <div id="dash"><div class="empty"><div>Loading…</div></div></div>`;
-  watchLiveNow(main.querySelector("[data-live-now]"));
+    </div>`;
 
-  let data;
-  try {
-    data = await loadData();
-  } catch (err) {
-    main.querySelector("#dash").innerHTML = `<div class="empty"><div><strong>Couldn't Load The Dashboard</strong>${esc(err.message)}</div></div>`;
-    return;
-  }
-
+// Filters, period and drawing, shared by the Dashboard page and the leadership link.
+// Returns a function that gives what's on screen now (for the exports).
+function mountDashboard(main, data) {
   const programSelect = main.querySelector('[data-f="program"]');
   programSelect.insertAdjacentHTML("beforeend", data.programs.map((p) =>
     `<option value="${p.id}">${esc(p.title)}${p.status === "archived" ? " (Archived)" : ""}</option>`).join(""));
@@ -588,21 +615,58 @@ export async function renderDashboard(main, ctx) {
   };
   chips.forEach((el) => el.addEventListener("input", () => { filters[el.dataset.f] = el.value; draw(); }));
   clear.addEventListener("click", () => { chips.forEach((el) => { el.value = ""; filters[el.dataset.f] = ""; }); draw(); });
-
-  // Export menu
-  const exportMenu = main.querySelector(".export-menu");
-  const exportBtn = main.querySelector("[data-export]");
-  exportBtn.addEventListener("click", (e) => { e.stopPropagation(); exportMenu.classList.toggle("open"); });
-  document.addEventListener("click", (e) => { if (!exportMenu.contains(e.target)) exportMenu.classList.remove("open"); });
   main.querySelectorAll("[data-period]").forEach((b) => b.addEventListener("click", () => {
     filters.period = b.dataset.period;
     main.querySelectorAll("[data-period]").forEach((x) => x.classList.toggle("on", x === b));
     draw();
   }));
-  main.querySelector("[data-excel]").addEventListener("click", () => { exportMenu.classList.remove("open"); runExport(exportBtn, () => exportExcel(view, data, ctx.me)); });
-  main.querySelector("[data-pdf]").addEventListener("click", () => { exportMenu.classList.remove("open"); runExport(exportBtn, () => exportPdf(view, data, ctx.me)); });
   draw();
+  return () => view;
 }
+
+// ---------------------------------------------------------------------
+// Leadership link (report.html#dashboard/<key>): the same dashboard, read-only.
+// No emails, no Live Now, no links into the portal.
+// ---------------------------------------------------------------------
+const READ_ME = [
+  ["Learners Enrolled", "People taking part in a program in view. Anyone who dropped out isn't counted."],
+  ["Average Completion", "The average share of required steps finished, across learners in view."],
+  ["Learners Completed", "Learners who finished every required step of their program."],
+  ["Steps Completed", "Steps finished in the chosen period (modules, sessions attended, tests passed, surveys, approved uploads)."],
+  ["Overdue / Due Soon", "Not finished and past the due date, or due within 7 days. A learner's own due date counts when they were given extra time."],
+  ["Average Assessment Score", "The average graded test score in the period. Surveys aren't included."],
+  ["Average Rating / NPS", "From learner feedback surveys: stars out of 5, and how likely learners are to recommend (−100 to 100)."],
+  ["Trainer Hours Delivered", "Live-session time delivered by each trainer, from confirmed Teams reports."],
+  ["Learner Hours Trained", "Live sessions attended (Teams reports) plus self-paced learning time."],
+];
+export function renderSharedDashboard(main, data) {
+  shared = true;
+  const brand = data.brand ?? {};
+  main.innerHTML = `
+    <header class="topbar">
+      <div>
+        <p class="report-brand">${esc([brand.platform_name, brand.team_name].filter(Boolean).join(" · "))}</p>
+        <h1>Training Dashboard</h1>
+        <p>Progress, completions and scores across the team's programs.</p>
+      </div>
+      <div class="top-actions">
+        <span class="muted small">Updated ${esc(new Date(data.generated_at).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }))}</span>
+        <div class="seg seg-sm" role="group" aria-label="Period">
+          ${Object.entries(PERIODS).map(([k, l]) => `<button type="button" data-period="${k}" class="${k === filters.period ? "on" : ""}">${l}</button>`).join("")}
+        </div>
+        <button class="btn" data-print>Print</button>
+      </div>
+    </header>
+    <details class="card report-legend">
+      <summary>How To Read This Dashboard <span class="muted small">Choose a period and filters. Click a bar or row to narrow everything to it.</span></summary>
+      <dl class="legend-list legend-cols">${READ_ME.map(([t, d]) => `<div><dt>${esc(t)}</dt><dd>${esc(d)}</dd></div>`).join("")}</dl>
+    </details>
+    ${filterBar()}
+    <div id="dash" class="shared-dash"></div>`;
+  main.querySelector("[data-print]").addEventListener("click", () => print());
+  mountDashboard(main, data);
+}
+
 
 async function runExport(btn, fn) {
   const label = btn.innerHTML;
@@ -711,8 +775,9 @@ function wordCloud({ comments, words }) {
 
 function attentionCard(v) {
   const s = v.summary;
+  const unconfirmed = shared ? [] : s.unconfirmed;
   const items = [
-    ...s.unconfirmed.map((x) => `
+    ...unconfirmed.map((x) => `
       <a class="att-item" href="#/programs/${x.program.id}/journey">
         <span class="att-dot warn">${icons.flag}</span>
         <span class="att-text"><strong>Confirm Session Length: ${esc(x.step.title)}</strong><span>${esc(x.program.title)} · ran ${Math.round(x.actual_minutes)} min, scheduled ${Math.round(x.scheduled_minutes)} min</span></span>
@@ -740,7 +805,7 @@ function attentionCard(v) {
   const more = v.attention.length - 5;
   return `
     <div class="card att-card">
-      <div class="card-head"><h2>Needs Attention</h2><span class="muted small">${items.length ? plural(s.unconfirmed.length + v.attention.length + (s.pendingReviews ? 1 : 0) + (s.openMessages ? 1 : 0), "item") : ""}</span></div>
+      <div class="card-head"><h2>Needs Attention</h2><span class="muted small">${items.length ? plural(unconfirmed.length + v.attention.length + (s.pendingReviews ? 1 : 0) + (s.openMessages ? 1 : 0), "item") : ""}</span></div>
       ${items.length ? `<div class="att-list">${items.join("")}</div>${more > 0 ? `<p class="muted small" style="margin:8px 0 0">+ ${more} more in the By Learner table below</p>` : ""}`
         : `<div class="all-clear"><span>${icons.check}</span><div><strong>All Clear</strong><span class="muted small">No overdue learners, reviews, messages or sessions to confirm.</span></div></div>`}
     </div>`;
@@ -855,6 +920,7 @@ function drawDashboard(box, v) {
     </div>
     <div id="dash-table"></div>`;
 
+  if (shared) box.querySelectorAll("a.att-item, a.prog-bar").forEach((a) => a.removeAttribute("href"));
   box.querySelectorAll("[data-view]").forEach((a) => a.addEventListener("click", (e) => {
     e.preventDefault();
     filters.view = a.dataset.view;
@@ -914,7 +980,7 @@ function drawTable(el, v) {
 
   if (filters.view === "programs") {
     el.innerHTML = v.programRows.length ? `
-      <div class="table-wrap"><table class="data clickable">
+      <div class="table-wrap"><table class="data ${shared ? "" : "clickable"}">
         <thead><tr><th>Program</th><th>Client / Group</th><th>Type</th><th>Status</th><th>Learners</th><th>Avg. Completion</th><th>Completed</th><th>Overdue</th><th>Avg. Score</th><th>Avg. Rating</th><th>NPS</th><th>Due Date</th></tr></thead>
         <tbody>${v.programRows.map((p) => `
           <tr data-open="${p.id}"><td class="name"><strong>${esc(p.title)}</strong><span>${esc(p.owner)}</span></td>
@@ -925,7 +991,7 @@ function drawTable(el, v) {
       </table></div>` : '<div class="empty"><div><strong>No Programs In View</strong>Change the filters above.</div></div>';
     el.querySelector("tbody")?.addEventListener("click", (e) => {
       const row = e.target.closest("[data-open]");
-      if (row) location.hash = `#/programs/${row.dataset.open}/learners`;
+      if (row && !shared) location.hash = `#/programs/${row.dataset.open}/learners`;
     });
     return;
   }
@@ -937,13 +1003,13 @@ function drawTable(el, v) {
     const rows = el.querySelector("[data-rows]");
     const drawRows = () => {
       const q = filters.q.trim().toLowerCase();
-      const shown = v.learners.filter((l) => !q || `${l.name} ${l.email} ${l.program} ${l.department} ${l.market} ${l.manager}`.toLowerCase().includes(q));
+      const shown = v.learners.filter((l) => !q || `${l.name} ${shared ? "" : l.email} ${l.program} ${l.department} ${l.market} ${l.manager}`.toLowerCase().includes(q));
       el.querySelector(".count").textContent = `${shown.length} of ${v.learners.length}`;
       rows.innerHTML = shown.length ? `
         <div class="table-wrap"><table class="data">
           <thead><tr><th>Learner</th><th>Department</th><th>Market</th><th>Reporting Manager</th><th>Program</th><th>Progress</th><th>Status</th><th>Due Date</th><th>Avg. Score</th><th>Last Activity</th></tr></thead>
           <tbody>${shown.map((l) => `
-            <tr><td class="name"><strong>${esc(l.name)}</strong><span>${esc(l.email)}</span></td>
+            <tr><td class="name"><strong>${esc(l.name)}</strong>${shared ? "" : `<span>${esc(l.email)}</span>`}</td>
               <td class="name"><strong>${esc(l.department || "–")}</strong><span>${esc(l.designation)}</span></td>
               <td>${esc(l.market || "–")}</td><td>${esc(l.manager || "–")}</td>
               <td>${esc(l.program)}</td><td>${meter(l.pct)} <span class="muted small">(${l.done}/${l.total})</span></td>

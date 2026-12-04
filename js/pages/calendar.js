@@ -28,12 +28,18 @@ const US_ZONES = {
   MT: { tz: "America/Denver", label: "Mountain" },
   PT: { tz: "America/Los_Angeles", label: "Pacific" },
 };
+// Where the team and learners work, besides the US
+const PLACE_ZONES = {
+  IN: { tz: "Asia/Kolkata", label: "India" },
+  LK: { tz: "Asia/Colombo", label: "Sri Lanka" },
+};
 const MY_TZ = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
 const MY_PLACE = MY_TZ.split("/").pop().replace(/_/g, " ");
 const TZ_KEY = "rcm.calendarZone";
 const readZone = () => { try { return localStorage.getItem(TZ_KEY) || "ET"; } catch { return "ET"; } };
-let zone = readZone();                           // "local" or a US_ZONES key
-const tzOf = (z = zone) => (z === "local" ? MY_TZ : (US_ZONES[z] ?? US_ZONES.ET).tz);
+let zone = readZone();                           // "local", a US_ZONES key or a PLACE_ZONES key
+const isUS = (z = zone) => !!US_ZONES[z];
+const tzOf = (z = zone) => (z === "local" ? MY_TZ : (US_ZONES[z] ?? PLACE_ZONES[z] ?? US_ZONES.ET).tz);
 function keyIn(date, tz) {
   const parts = Object.fromEntries(new Intl.DateTimeFormat("en-US", { timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit" })
     .formatToParts(date).map((x) => [x.type, x.value]));
@@ -63,6 +69,7 @@ export async function renderCalendar(main, ctx) {
     <div class="cal-zone">
       <div class="seg seg-sm" role="radiogroup" aria-label="Show times in">
         <button type="button" role="radio" data-zone="us">US Time</button>
+        ${Object.entries(PLACE_ZONES).map(([k, z]) => `<button type="button" role="radio" data-zone="${k}">${z.label}</button>`).join("")}
         <button type="button" role="radio" data-zone="local">My Time · ${esc(MY_PLACE)}</button>
       </div>
       <select class="select sm" data-uszone aria-label="US time zone">
@@ -115,8 +122,9 @@ export async function renderCalendar(main, ctx) {
   let allItems = [];
   const build = () => {
   const tz = tzOf();
-  const other = zone === "local" ? US_ZONES.ET.tz : MY_TZ;          // shown on hover, for comparison
-  const otherName = zone === "local" ? "US Eastern" : `Your time (${MY_PLACE})`;
+  // Shown on hover, for comparison: US Eastern, or your own time when viewing US time
+  const other = isUS() ? MY_TZ : US_ZONES.ET.tz;
+  const otherName = isUS() ? `Your time (${MY_PLACE})` : "US Eastern";
   allItems = [];
   for (const p of programs) {
     const open = `#/programs/${p.id}`;
@@ -144,9 +152,9 @@ export async function renderCalendar(main, ctx) {
   const zoneBox = main.querySelector(".cal-zone");
   const usSel = zoneBox.querySelector("[data-uszone]");
   const syncZone = () => {
-    const us = zone !== "local";
+    const us = isUS();
     zoneBox.querySelectorAll("[data-zone]").forEach((b) => {
-      const on = (b.dataset.zone === "us") === us;
+      const on = b.dataset.zone === "us" ? us : b.dataset.zone === zone;
       b.classList.toggle("on", on);
       b.setAttribute("aria-checked", on);
     });
@@ -155,7 +163,9 @@ export async function renderCalendar(main, ctx) {
     const now = new Date();
     zoneBox.querySelector("[data-zone-note]").textContent = us
       ? `Days and times in US ${US_ZONES[zone].label} Time (${abbr(now, tzOf())}). Hover a session to see your time.`
-      : `Days and times in your time (${MY_PLACE}, ${abbr(now, MY_TZ)}). Hover a session to see US Eastern Time.`;
+      : PLACE_ZONES[zone]
+        ? `Days and times in ${PLACE_ZONES[zone].label} time (${abbr(now, tzOf())}). Hover a session to see US Eastern Time.`
+        : `Days and times in your time (${MY_PLACE}, ${abbr(now, MY_TZ)}). Hover a session to see US Eastern Time.`;
   };
   const setZone = (z) => {
     zone = z;
@@ -164,7 +174,7 @@ export async function renderCalendar(main, ctx) {
   };
   zoneBox.addEventListener("click", (e) => {
     const b = e.target.closest("[data-zone]");
-    if (b) setZone(b.dataset.zone === "local" ? "local" : (zone !== "local" ? zone : usSel.value || "ET"));
+    if (b) setZone(b.dataset.zone !== "us" ? b.dataset.zone : (isUS() ? zone : usSel.value || "ET"));
   });
   usSel.addEventListener("change", () => setZone(usSel.value));
   syncZone();

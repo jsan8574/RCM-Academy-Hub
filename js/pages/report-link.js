@@ -138,6 +138,20 @@ export function shareHoursReport() {
   return close;
 }
 
+// Share the Dashboard: one link for the whole department's Dashboard.
+// Leaders choose the period and filters, as on the Dashboard page.
+export function shareDashboardReport() {
+  const { form, close } = openModal({
+    title: "Share Link For Leadership",
+    intro: "A link to the team's live Dashboard for leadership. No sign-in needed. They see the same figures, charts and tables as the Dashboard page, can switch the period and use the filters. No emails are shown, and Live Now isn't included.",
+    body: '<div data-box><div class="empty"><div>Loading…</div></div></div>',
+    submitLabel: "",
+    cancelLabel: "Close",
+  });
+  linkBox(form.querySelector("[data-box]"), { table: "dashboard_report_links", col: null, url: (t) => linkFor(`dashboard/${t}`), update: 31 });
+  return close;
+}
+
 // The link itself: create, copy, open, replace, turn off.
 // col/val pick the row (a program's link); with col null it's the department's one row.
 function linkBox(box, { table, col, val, url, update }) {
