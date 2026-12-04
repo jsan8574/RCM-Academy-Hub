@@ -1,7 +1,7 @@
 // Calendar: every program's live sessions, start and due dates, and step deadlines, by month.
 // Clicking an item opens the program. On a phone the month shows as a list of days.
 import { sb } from "../supabase.js";
-import { esc, openModal, PROGRAM_STATUS, isProject } from "../ui.js";
+import { esc, openModal, icons, PROGRAM_STATUS, isProject } from "../ui.js";
 
 const filters = { status: "current", client: "", show: "all" };
 const MAX_IN_CELL = 3;
@@ -61,9 +61,11 @@ export async function renderCalendar(main, ctx) {
     <header class="topbar">
       <div><h1>Calendar</h1><p>Live sessions, start and due dates for all programs. Click an item to open the program.</p></div>
       <div class="top-actions">
-        <button class="btn" data-go="-1" aria-label="Previous month">‹</button>
-        <button class="btn" data-go="today">Today</button>
-        <button class="btn" data-go="1" aria-label="Next month">›</button>
+        <div class="cal-nav">
+          <button type="button" class="text-btn icon-only" data-go="-1" aria-label="Previous month" title="Previous Month">${icons.back}</button>
+          <button type="button" class="text-btn" data-go="today">Today</button>
+          <button type="button" class="text-btn icon-only" data-go="1" aria-label="Next month" title="Next Month">${icons.next}</button>
+        </div>
       </div>
     </header>
     <div class="cal-zone">

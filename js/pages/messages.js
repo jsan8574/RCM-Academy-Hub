@@ -135,7 +135,7 @@ async function threadPage(main, ctx, threadId) {
           &nbsp;<span class="pill ${thread.status === "open" ? "prog" : "good"}">${thread.status === "open" ? "Open" : "Resolved"}</span></p>
       </div>
       ${staff ? `<div class="top-actions">
-        ${thread.program ? `<a class="btn" href="#/preview/${thread.learner_id}/${thread.program.id}">${icons.eye} View As Learner</a>` : ""}
+        ${thread.program ? `<a class="text-btn" href="#/preview/${thread.learner_id}/${thread.program.id}">${icons.eye} View As Learner</a>` : ""}
         <button class="btn ${thread.status === "open" ? "primary" : ""}" data-toggle>${thread.status === "open" ? "Mark Resolved" : "Reopen"}</button>
       </div>` : ""}
     </header>

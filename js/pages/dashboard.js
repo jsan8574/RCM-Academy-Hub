@@ -654,7 +654,7 @@ export function renderSharedDashboard(main, data) {
         <div class="seg seg-sm" role="group" aria-label="Period">
           ${Object.entries(PERIODS).map(([k, l]) => `<button type="button" data-period="${k}" class="${k === filters.period ? "on" : ""}">${l}</button>`).join("")}
         </div>
-        <button class="btn" data-print>Print</button>
+        <button type="button" class="text-btn" data-print>${icons.print} Print</button>
       </div>
     </header>
     <details class="card report-legend">

@@ -101,7 +101,7 @@ export function hoursView(d, filters, { linked = true, tip = () => "" } = {}) {
       ${kpiBox("", "", `<span class="label">Done ${esc(PERIODS[filters.period])}${info}</span><b>${doneIn.length}</b><span class="muted small">${filters.period === "all" ? "tasks finished" : `of ${dueIn.length} due in this period`}</span>`,
         tip(`Done ${PERIODS[filters.period]}`, "Tasks marked Done in this period, compared with the tasks due in it."))}
       ${kpiBox("", "", `<span class="label">Hours Logged${info}</span><b>${fmtH(totalH)}</b><span class="muted small">${people.length ? `utilization ${teamPct}% (${HOURS_PER_DAY} h/day, Mon–Fri)` : ""}</span>`,
-        tip("Hours Logged", `Time the team logged on tasks in this period, including delivered live sessions. Utilization = hours logged ÷ (working days so far × ${HOURS_PER_DAY} h × team members).`))}
+        tip("Hours Logged", `Time the team logged on tasks in this period, including live sessions they delivered or sat in on. Utilization = hours logged ÷ (working days so far × ${HOURS_PER_DAY} h × team members).`))}
     </div>
 
     <section class="card ${shownAtt.length ? "thd-attention" : ""}" style="margin-top:12px">
@@ -189,7 +189,7 @@ export function hoursView(d, filters, { linked = true, tip = () => "" } = {}) {
           <td data-sort="${x.learners ?? 0}"><b>${x.learners ?? 0}</b></td>
           <td>${x.status === "needs_confirmation" ? '<span class="pill warn">Needs Confirmation</span>' : esc(x.reason ?? "")}${x.note ? `<div class="muted small">${esc(x.note)}</div>` : ""}</td>
         </tr>`).join("")}</tbody></table></div>
-      <p class="muted small" style="margin:8px 0 0">Delivered hours are added to the trainers' time automatically (task “Deliver Live Session”).</p>
+      <p class="muted small" style="margin:8px 0 0">Delivered hours are added to the trainers' time automatically (task “Deliver Live Session”). Admins and Trainers who sat in without teaching get their time as “Attend Live Session”.</p>
     </section>`;
   }
 }

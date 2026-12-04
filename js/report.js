@@ -1,7 +1,7 @@
 // Leadership report: one program's or project's report, opened from a private link
 // (report.html#<key>). No sign-in. The database returns only that program's data.
 import { SUPABASE_URL, SUPABASE_KEY } from "./config.js";
-import { esc, PROGRAM_STATUS, PROGRAM_TYPE, STEP_TYPE } from "./ui.js";
+import { esc, icons, PROGRAM_STATUS, PROGRAM_TYPE, STEP_TYPE } from "./ui.js";
 import { PERIODS, hoursView, usedPrograms } from "./hours-view.js";
 
 const root = document.getElementById("root");
@@ -115,7 +115,7 @@ function renderHours(d) {
           <div class="seg seg-sm" role="group" aria-label="Period">
             ${Object.entries(PERIODS).map(([k, l]) => `<button type="button" data-period="${k}" class="${k === hoursFilters.period ? "on" : ""}">${l}</button>`).join("")}
           </div>
-          <button class="btn" data-print>Print</button>
+          <button type="button" class="text-btn" data-print>${icons.print} Print</button>
         </div>
       </header>
       <details class="card report-legend">
@@ -176,7 +176,7 @@ function render(d) {
         </div>
         <div class="top-actions">
           <span class="muted small">Updated ${esc(new Date(d.generated_at).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }))}</span>
-          <button class="btn" data-print>Print</button>
+          <button type="button" class="text-btn" data-print>${icons.print} Print</button>
         </div>
       </header>
       ${legendSection(d, showLearners)}

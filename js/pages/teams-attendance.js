@@ -299,7 +299,8 @@ function reviewImport(program, step, { people, actual }, ctx, fileName, after) {
   const sched = Math.round(scheduledOf(step) * 10) / 10;
   const variance = Math.abs(actual.minutes - sched) > VARIANCE_MIN;
   // Trainers who delivered it: staff who ran the meeting (Organizer / Presenter in the report),
-  // else the program owner. Other staff who joined (e.g. a manager sitting in) aren't ticked.
+  // else the program owner. Other staff who joined (e.g. a manager sitting in) aren't ticked;
+  // their time in the session is logged as attended hours instead (update 31).
   const staffBy = new Map(ctx.team.map((s) => [String(s.email ?? "").toLowerCase(), s.id]));
   const ran = people.filter((p) => /organi[sz]er|presenter/i.test(p.role ?? "") && staffBy.has(p.email)).map((p) => staffBy.get(p.email));
   let picked = [...new Set(ran)];
@@ -316,7 +317,7 @@ function reviewImport(program, step, { people, actual }, ctx, fileName, after) {
           <span>The session ran ${diffText(actual.minutes, sched)} than scheduled. Confirm why, and which length attendance is measured against. Nobody is marked attended until this is confirmed.</span>
           ${confirmFields(actual.minutes, sched)}
         </div>` : ""}
-      <div class="field">Delivered By <span class="hint" style="display:inline">· tick only who taught. Their delivered hours (${fmtMin(actual.minutes)}) go to Tasks & Hours. Anyone sitting in to observe gets none.</span>
+      <div class="field">Delivered By <span class="hint" style="display:inline">· tick only who taught. Their delivered hours (${fmtMin(actual.minutes)}) go to Tasks & Hours. Admins and Trainers who only sat in get their time in the session logged as attended hours.</span>
         <div class="ta-team">${ctx.team.map((s) => `<label class="check"><input type="checkbox" name="trainer" value="${s.id}" ${picked.includes(s.id) ? "checked" : ""}> ${esc(s.full_name)}</label>`).join("") || '<span class="muted small">No Admin or Trainer accounts found.</span>'}</div>
       </div>
       <p class="muted small" style="margin:0">${RULES}</p>
@@ -414,7 +415,7 @@ export async function showTeamsReport(program, step, after) {
           <div class="ta-confirm">${confirmFields(act, sched, d)}<div><button type="button" class="btn" data-confirm>Save Change</button></div></div></details>` : ""}
       ${d ? `<details class="ta-change" data-trainers-box><summary>Delivered By: ${esc(d.trainer_ids?.length ? d.trainer_ids.map(nameOf).join(", ") : "Nobody Ticked")}</summary>
           <div class="ta-confirm">
-            <span class="muted small">Tick only who taught. Their delivered hours go to Tasks &amp; Hours. Anyone sitting in to observe gets none.</span>
+            <span class="muted small">Tick only who taught. Their delivered hours go to Tasks &amp; Hours. Admins and Trainers who only sat in get their time in the session logged as attended hours.</span>
             <div class="ta-team">${ctx.team.map((s) => `<label class="check"><input type="checkbox" name="delivered" value="${s.id}" ${d.trainer_ids?.includes(s.id) ? "checked" : ""}> ${esc(s.full_name)}</label>`).join("") || '<span class="muted small">No Admin or Trainer accounts found.</span>'}</div>
             <div><button type="button" class="btn" data-save-trainers>Save Delivered By</button></div>
           </div></details>` : ""}
@@ -457,7 +458,7 @@ export async function showTeamsReport(program, step, after) {
       ev.target.disabled = false;
       return toast(/set_session_trainers|schema cache/i.test(err.message) ? "Run database update 31 first." : err.message, "err");
     }
-    toast(ids.length ? "Saved. Delivered hours now go only to the people ticked." : "Saved. No delivered hours are logged for this session.");
+    toast(ids.length ? "Saved. Delivered hours go to the people ticked; anyone else from the team who joined gets attended hours." : "Saved. No delivered hours are logged; team members who joined get attended hours.");
     reopen();
   });
 

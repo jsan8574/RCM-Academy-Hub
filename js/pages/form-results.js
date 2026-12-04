@@ -22,7 +22,7 @@ export async function renderFormResults(main, program, stepId, me) {
         <h1>${title}</h1><p>${sub}</p>
       </div>
       <div class="top-actions">${actions}
-        <a class="btn" href="#/programs/${program.id}/form/${step.id}">Edit ${step.step_type === "assessment" ? "Assessment" : "Survey"}</a>
+        <a class="text-btn" href="#/programs/${program.id}/form/${step.id}">${icons.edit} Edit ${step.step_type === "assessment" ? "Assessment" : "Survey"}</a>
       </div>
     </header>`;
   const sectionTitle = Object.fromEntries((sections ?? []).map((s) => [s.id, s.title]));
@@ -111,10 +111,10 @@ async function assessmentResults({ main, program, step, questions, sections, enr
   main.innerHTML = `
     ${header(`Results: ${esc(step.title)}`, `${pool ? `${perLearner} of ${questions.length} questions per learner` : `${questions.length} questions`}${step.passing_score != null ? ` · Pass mark ${Number(step.passing_score)}%` : ""}${step.max_attempts ? ` · ${step.max_attempts} attempt${step.max_attempts === 1 ? "" : "s"} allowed` : ""}`,
       `${released === "auto" ? '<span class="pill teal">Answers Shown After Submitting</span>'
-        : released === "yes" ? `<span class="pill good">Answers Released</span><button class="btn" data-release="0">${icons.lock} Unrelease</button>`
-        : `<span class="pill warn">Answers Not Released</span><button class="btn" data-release="1">${icons.check} Release Answers</button>`}
-       <button class="btn" data-pdfall>${icons.download} Download All</button>
-       <button class="btn" data-export>${icons.download} Export Excel</button>`)}
+        : released === "yes" ? `<span class="pill good">Answers Released</span><button class="text-btn" data-release="0">${icons.lock} Unrelease</button>`
+        : `<span class="pill warn">Answers Not Released</span><button class="text-btn" data-release="1">${icons.check} Release Answers</button>`}
+       <button class="text-btn" data-pdfall>${icons.download} Download All</button>
+       <button class="text-btn" data-export>${icons.download} Export Excel</button>`)}
     <div class="kpi-grid">
       <div class="card kpi"><span class="label">Learners Who Took It</span><b>${tried.length}<small> / ${enrolled.length}</small></b><span class="muted small">enrolled learners</span></div>
       <div class="card kpi"><span class="label">Average Best Score</span><b>${avgBest == null ? "–" : `${avgBest}%`}</b><span class="muted small">each learner's best attempt</span></div>
@@ -456,7 +456,7 @@ async function surveyResults({ main, step, questions, enrolled, header, sectionT
 
   let lastSection = undefined;
   main.innerHTML = `
-    ${header(`Responses: ${esc(step.title)}`, `${questions.length} questions`, `<button class="btn" data-export>${icons.download} Export Excel</button>`)}
+    ${header(`Responses: ${esc(step.title)}`, `${questions.length} questions`, `<button class="text-btn" data-export>${icons.download} Export Excel</button>`)}
     <div class="kpi-grid">
       <div class="card kpi"><span class="label">Responses</span><b>${list.length}<small> / ${enrolled.length}</small></b><span class="muted small">enrolled learners</span></div>
       <div class="card kpi"><span class="label">Shared Their Name</span><b>${named}</b><span class="muted small">${list.length - named} anonymous</span></div>
