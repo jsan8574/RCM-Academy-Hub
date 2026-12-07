@@ -1604,3 +1604,6 @@ table.data tr.editing td { background: var(--primary-50); }
 .hol-list li:last-child { border-bottom: 0; }
 .hol-list li b { font-weight: 600; margin-right: 6px; }
 .hol-list li.past { color: var(--muted); }
+.thd-card-actions { display: inline-flex; gap: 10px; }
+.wh-table td .input { width: 84px; min-height: 34px; }
+.wh-table td.name span { max-width: 220px; white-space: normal; }

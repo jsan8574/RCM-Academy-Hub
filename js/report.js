@@ -95,10 +95,10 @@ async function start() {
       // A program's report also gets its live-session attendance (update 32) and survey results
       // (update 33); each is skipped if that update hasn't been run yet
       const extra = (name) => (kind ? null : call(name).catch(() => null));
-      const [main, sessions, surveys, holidays] = await Promise.all([call(rpc), extra("report_session_data"), extra("report_survey_data"),
-        kind === "hours" ? call("hours_report_holidays").catch(() => null) : null]);   // update 34
+      const [main, sessions, surveys, more] = await Promise.all([call(rpc), extra("report_session_data"), extra("report_survey_data"),
+        kind === "hours" ? call("hours_report_extras").catch(() => null) : null]);   // holidays + work hours (update 34)
       data = main;
-      if (data && Array.isArray(holidays)) data.holidays = holidays;
+      if (data && more && typeof more === "object") Object.assign(data, { holidays: more.holidays ?? [], markets: more.markets ?? {}, work_hours: more.work_hours ?? [] });
       if (data && Array.isArray(sessions)) data.sessions = sessions;
       if (data && Array.isArray(surveys)) data.surveys = surveys;
     } catch { /* shown below */ }
@@ -144,7 +144,7 @@ function renderHours(d) {
         <div class="legend-grid">
           <div><h3>Figures</h3><dl class="legend-list">
             <div><dt>Hours Logged</dt><dd>Time the team logged on tasks, counted on the days it was worked. Delivered live sessions are added automatically from the Teams reports.</dd></div>
-            <div><dt>Utilization</dt><dd>Hours logged ÷ (working days so far in the period, minus each person's own holidays, × 8 h). Over 100% means more than a full day's work was logged.</dd></div>
+            <div><dt>Utilization</dt><dd>Hours logged ÷ (working days so far in the period, minus each person's own holidays, × their market's work hours a day). Work hours = shift minus unpaid and paid breaks (for example 9 − 1 − 0.5 = 7.5 h), or 8 h if not set. Over 100% means more than a full day's work was logged.</dd></div>
             <div><dt>Learners Covered</dt><dd>Learners marked present at each live session, from the Teams report or marked by a trainer.</dd></div>
           </dl></div>
           <div><h3>Task Statuses</h3><dl class="legend-list">
