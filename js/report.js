@@ -31,9 +31,12 @@ function workingDays(a, b) {
 const INFO = '<svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></svg>';
 const tip = (title, text) => `data-tip-title="${esc(title)}" data-tip="${esc(text)}"`;
 const DEF = {
-  present: "Learners who stayed 75% or more of the session (from the Teams report).",
+  sessions: "Live sessions that have taken place so far.",
+  attendRate: "Present learners ÷ seats. A seat is one learner expected at one session, so 10 learners × 3 sessions = 30 seats.",
+  present: "Learners whose attendance is confirmed: they stayed 75% or more of the session (Teams report), or a trainer marked them present.",
   partial: "Learners who stayed 25–74% of the session. The trainer records a short reason for each, such as joining late or leaving early.",
-  learnerTime: "All enrolled learners' time in the session added up, from the Teams report.",
+  absent: "Learners who didn't join, or stayed under 25% of the session.",
+  learnerTime: "The learners' time in the session added up, from the Teams reports.",
   learners: "People enrolled in this program who are still taking part. Anyone who dropped out is listed in the table but not counted in the figures.",
   completed: "Learners who finished every required step of the learning journey. Optional steps aren't needed. The % is out of active learners (drop-outs not counted).",
   throughput: "Of everyone who was ever enrolled, including those who dropped out, the share who completed the program. It shows how many people made it all the way through.",
@@ -192,6 +195,7 @@ function render(d) {
       ${aboutSection(d)}
       ${notesSection(d)}
       ${showLearners ? learnersSection(d) : ""}
+      ${!project ? attendanceSection(d) : ""}
       ${!project && d.steps.length ? journeySection(d) : ""}
       ${d.tasks.length ? tasksSection(d) : ""}
       ${project && !d.tasks.length ? '<div class="empty card"><div><strong>No Tasks Yet</strong>Tasks will show here once they are added.</div></div>' : ""}
@@ -218,6 +222,9 @@ function legendSection(d, showLearners) {
           <div><h3>Learner Statuses</h3>${defs(Object.entries(L_STATUS).map(([k, s]) => [k, s.text, swatch(s)]))}</div>
           <div><h3>When A Step Counts As Completed</h3>${defs(STEP_DONE_RULES)}
             <p class="muted small">A trainer can also mark a step completed for a learner, for example after an offline session.</p></div>` : ""}
+        ${(d.sessions ?? []).length ? `
+          <div><h3>Live Session Attendance</h3>${defs([["Present", DEF.present], ["Partial", DEF.partial], ["Absent", DEF.absent],
+            ["Attendance Rate", DEF.attendRate], ["Learner Time", DEF.learnerTime]])}</div>` : ""}
         ${d.tasks.length ? `
           <div><h3>Task Statuses</h3>${defs([...Object.entries(T_STATUS).map(([k, s]) => [k, s.text, swatch(s)]),
             ["N/A", "No longer needed. Not counted in the figures."]])}</div>` : ""}
@@ -401,16 +408,47 @@ function drawLearners(d) {
 // ---------------------------------------------------------------------
 // Learning journey: the program's agenda, with completion for each step
 // ---------------------------------------------------------------------
-// A live session's attendance from its Teams report: present, partial (with reasons), learner time
-function sessionLine(x) {
-  const reasons = Object.entries(x.reasons ?? {}).sort((a, b) => b[1] - a[1]).map(([r, n]) => `${r} ${n}`).join(", ");
-  const unexplained = Number(x.partial) - Object.values(x.reasons ?? {}).reduce((a, n) => a + Number(n), 0);
-  const parts = [
-    `<span ${tip("Present", DEF.present)} tabindex="0"><b>${x.present}</b> Present</span>`,
-    `<span ${tip("Partial Attendance", DEF.partial)} tabindex="0"><b>${x.partial}</b> Partial${reasons ? ` (${esc(reasons)}${unexplained > 0 ? `, No Reason Yet ${unexplained}` : ""})` : ""}</span>`,
-    `<span ${tip("Learner Time", DEF.learnerTime)} tabindex="0"><b>${fmtMin(Math.round(Number(x.minutes)))}</b> Total Learner Time</span>`,
-  ];
-  return `<div class="session-line">${parts.join('<i aria-hidden="true">·</i>')}</div>`;
+// ---------------------------------------------------------------------
+// Live Session Attendance (update 32): one row per session that has happened
+// ---------------------------------------------------------------------
+function attendanceSection(d) {
+  const S = d.sessions ?? [];
+  if (!S.length) return "";
+  const sum = (k) => S.reduce((a, x) => a + Number(x[k] ?? 0), 0);
+  const seats = sum("assigned"), present = sum("present"), partial = sum("partial"), absent = sum("absent");
+  const reasons = {};
+  for (const x of S) for (const [r, n] of Object.entries(x.reasons ?? {})) reasons[r] = (reasons[r] ?? 0) + Number(n);
+  const kpi = (title, def, body, cls = "") => `<div class="card kpi ${cls}" tabindex="0" ${tip(title, def)}><span class="label">${title} ${INFO}</span>${body}</div>`;
+  const when = (x) => x.session_start
+    ? `${fmtTime(x.session_start)}${x.session_end ? ` – ${new Date(x.session_end).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })}` : ""}` : "";
+  const th = (label, text) => `<th><span class="th-tip" ${tip(label, text)}>${label} ${INFO}</span></th>`;
+  return `
+    <section class="report-section">
+      <h2>Live Session Attendance</h2>
+      <p class="muted small" style="margin:-4px 0 10px">Who attended each live session, from the Teams attendance reports.</p>
+      <div class="kpi-grid five">
+        ${kpi("Sessions", DEF.sessions, `<b>${S.length}</b><span class="muted small">${S.filter((x) => x.has_report).length} with a Teams report</span>`)}
+        ${kpi("Attendance Rate", DEF.attendRate, `<b>${pct(present, seats)}%</b><span class="muted small">${present} of ${seats} seats present</span>`, "accent")}
+        ${kpi("Partial Attendance", DEF.partial, `<b>${partial}</b><span class="muted small">${partial ? `${pct(partial, seats)}% of seats` : "none"}</span>`, partial ? "warn" : "")}
+        ${kpi("Absent", DEF.absent, `<b>${absent}</b><span class="muted small">${pct(absent, seats)}% of seats</span>`, absent ? "warn" : "")}
+        ${kpi("Learner Time", DEF.learnerTime, `<b>${fmtMin(sum("minutes"))}</b><span class="muted small">across all sessions</span>`)}
+      </div>
+      ${Object.keys(reasons).length ? `<div class="reason-chips"><span class="muted small">Partial attendance reasons:</span>${Object.entries(reasons).sort((a, b) => b[1] - a[1])
+        .map(([r, n]) => `<span class="pill ${r === "No Reason Yet" ? "" : "warn"}">${esc(r)}: ${n}</span>`).join("")}</div>` : ""}
+      <div class="table-wrap"><table class="data">
+        <thead><tr><th>Session</th>${th("Present", DEF.present)}${th("Partial", DEF.partial)}${th("Absent", DEF.absent)}${th("Learner Time", DEF.learnerTime)}<th>Partial And Absent Learners</th></tr></thead>
+        <tbody>${S.map((x) => `<tr>
+          <td class="name"><strong>${esc(x.title)}</strong><span>${esc(when(x))}${x.has_report ? "" : " · No Teams report yet"}</span></td>
+          <td data-sort="${x.present}">${meter(pct(x.present, x.assigned))} <span class="muted small">${x.present} of ${x.assigned}</span></td>
+          <td data-sort="${x.partial}">${x.partial ? `<b>${x.partial}</b>` : '<span class="muted">0</span>'}</td>
+          <td data-sort="${x.absent}">${x.absent ? `<b>${x.absent}</b>` : '<span class="muted">0</span>'}</td>
+          <td data-sort="${x.minutes}">${x.has_report ? fmtMin(Number(x.minutes)) : '<span class="muted">–</span>'}</td>
+          <td class="who">${(x.partial_people ?? []).map((p) => `<div><b>${esc(p.name)}</b> <span class="muted small">Partial · ${fmtMin(Number(p.minutes))} · ${esc(p.reason)}</span></div>`).join("")}
+            ${(x.absent_people ?? []).length ? `<div><span class="muted small">Absent: ${esc(x.absent_people.join(", "))}</span></div>` : ""}
+            ${!(x.partial_people ?? []).length && !(x.absent_people ?? []).length ? '<span class="muted small">Everyone present</span>' : ""}</td>
+        </tr>`).join("")}</tbody>
+      </table></div>
+    </section>`;
 }
 
 function journeySection(d) {
@@ -426,7 +464,6 @@ function journeySection(d) {
       <ol class="agenda card">
         ${d.steps.map((s, i) => {
           const p = pct(s.completed, s.assigned);
-          const live = (d.sessions ?? []).find((x) => x.title === s.title && x.session_start === s.session_start);
           return `
           <li>
             <span class="agenda-num">${i + 1}</span>
@@ -434,7 +471,6 @@ function journeySection(d) {
               <strong>${esc(s.title)}</strong>
               <span class="agenda-meta">${[esc(STEP_TYPE[s.type]?.short ?? s.type), s.required ? "" : "Optional", when(s) && esc(when(s)), s.standard_minutes ? `About ${fmtMin(s.standard_minutes)}` : ""].filter(Boolean).join(" · ")}</span>
               ${s.description ? `<p>${esc(s.description)}</p>` : ""}
-              ${live ? sessionLine(live) : ""}
             </div>
             <div class="agenda-done" ${tip(`${s.completed} of ${s.assigned} completed (${p}%)`, DEF.stepDone)} tabindex="0">
               ${s.assigned ? `${meter(p)}<span class="muted small">${s.completed} of ${s.assigned} completed${s.avg_score == null ? "" : ` · avg score ${s.avg_score}%`}</span>` : '<span class="muted small">Not assigned yet</span>'}

@@ -1562,10 +1562,10 @@ table.data tr.editing td { background: var(--primary-50); }
 .cal-nav { display: inline-flex; align-items: center; gap: 2px; }
 @media print { .text-btn { display: none; } }
 
-/* Live session attendance under a step (shared program report) and partial reasons (Teams report) */
-.session-line { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin-top: 6px; font-size: 12.5px; color: var(--ink-3); }
-.session-line b { color: var(--navy-800); font-weight: 700; }
-.session-line i { font-style: normal; opacity: .5; }
+/* Live Session Attendance (shared program report) and partial reasons (Teams report) */
+.reason-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 12px 0 4px; }
+.report td.who { min-width: 260px; font-size: 13px; }
+.report td.who > div + div { margin-top: 3px; }
 .ta-why { display: flex; gap: 6px; align-items: center; min-width: 300px; }
 .ta-why .select, .ta-why .input { height: 32px; padding: 4px 8px; font-size: 12.5px; }
 .ta-why .select { flex: 0 0 170px; }
