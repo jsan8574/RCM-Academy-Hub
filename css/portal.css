@@ -1607,3 +1607,5 @@ table.data tr.editing td { background: var(--primary-50); }
 .thd-card-actions { display: inline-flex; gap: 10px; }
 .wh-table td .input { width: 84px; min-height: 34px; }
 .wh-table td.name span { max-width: 220px; white-space: normal; }
+.report-closed { display: flex; align-items: center; gap: 8px; margin: 0 0 12px; font-size: 13.5px; }
+.report-closed svg { width: 16px; height: 16px; flex: none; }

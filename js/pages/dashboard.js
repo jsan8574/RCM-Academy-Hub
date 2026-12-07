@@ -211,7 +211,9 @@ function compute(d) {
     const due = e.due_date_override ?? program.due_date;
     const dueMs = due ? new Date(`${due}T23:59:59`).getTime() : null;
     const scores = stepProgress.filter((s) => s.enrollment_id === e.id && s.score != null).map((s) => Number(s.score));
+    // A program marked Completed has ended: anyone who hadn't finished is final, not overdue
     const status = pct === 100 ? "Completed"
+      : ["completed", "archived"].includes(program.status) ? "Did Not Complete"
       : dueMs && dueMs < today.getTime() ? "Overdue"
       : dueMs && dueMs - Date.now() <= 7 * DAY ? "Due Soon"
       : stepProgress.some((s) => s.enrollment_id === e.id) ? "In Progress" : "Not Started";
@@ -257,6 +259,7 @@ function compute(d) {
         inProgress: rows.filter((r) => r.status === "In Progress" || r.status === "Due Soon").length,
         notStarted: rows.filter((r) => r.status === "Not Started").length,
         overdue: rows.filter((r) => r.status === "Overdue").length,
+        didNotComplete: rows.filter((r) => r.status === "Did Not Complete").length,
         avgScore: scores.length ? Math.round(scores.reduce((a, b) => a + b, 0) / scores.length) : null,
       };
     }).sort((a, b) => (a.name === NOT_SET) - (b.name === NOT_SET) || b.enrolments - a.enrolments || a.name.localeCompare(b.name));
@@ -416,7 +419,8 @@ function compute(d) {
 
   // Extra figures for the screen layout
   const count = (st) => learners.filter((l) => l.status === st).length;
-  const statusMix = ["Completed", "In Progress", "Due Soon", "Overdue", "Not Started"].map((st) => ({ label: st, value: count(st) }));
+  const statusMix = ["Completed", "In Progress", "Due Soon", "Overdue", "Not Started", "Did Not Complete"].map((st) => ({ label: st, value: count(st) }))
+    .filter((x) => x.label !== "Did Not Complete" || x.value);
   const pendingReviews = uploads.filter((u) => u.status === "pending").length;
   const openMessages = d.threads.filter((t) => t.status === "open" && (!t.program_id || programById[t.program_id])).length;
   const attention = learners.filter((l) => l.status === "Overdue" || l.status === "Due Soon")
@@ -634,6 +638,7 @@ const READ_ME = [
   ["Learners Completed", "Learners who finished every required step of their program."],
   ["Steps Completed", "Steps finished in the chosen period (modules, sessions attended, tests passed, surveys, approved uploads)."],
   ["Overdue / Due Soon", "Not finished and past the due date, or due within 7 days. A learner's own due date counts when they were given extra time."],
+  ["Did Not Complete", "The program is marked Completed (it has ended) and the learner didn't finish every required step, for example they missed a live session with no make-up. Final, so not counted as overdue."],
   ["Average Assessment Score", "The average graded test score in the period. Surveys aren't included."],
   ["Average Rating / NPS", "From learner feedback surveys: stars out of 5, and how likely learners are to recommend (−100 to 100)."],
   ["Trainer Hours Delivered", "Live-session time delivered by each trainer, from confirmed Teams reports."],
@@ -675,11 +680,11 @@ async function runExport(btn, fn) {
   try { await fn(); } catch (err) { toast(err.message, "err"); } finally { btn.disabled = false; btn.innerHTML = label; }
 }
 
-const STATUS_PILL = { Completed: "good", Overdue: "crit", "Due Soon": "warn", "In Progress": "prog", "Not Started": "" };
+const STATUS_PILL = { Completed: "good", Overdue: "crit", "Due Soon": "warn", "In Progress": "prog", "Not Started": "", "Did Not Complete": "crit" };
 const pct = (v) => (v == null ? '<span class="muted">–</span>' : `${v}%`);
 const meter = (v) => `<div class="meter"><i style="width:${v}%"></i></div> ${v}%`;
 
-const STATUS_COLOR = { Completed: "#4fb3b8", "In Progress": "#2a7fc0", "Due Soon": "#e6a532", Overdue: "#d0504a", "Not Started": "#c9d5df" };
+const STATUS_COLOR = { Completed: "#4fb3b8", "In Progress": "#2a7fc0", "Due Soon": "#e6a532", Overdue: "#d0504a", "Not Started": "#c9d5df", "Did Not Complete": "#7d8c9a" };
 const plural = (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`;
 
 // Five stars, filled to the average (e.g. 4.3)
@@ -832,8 +837,9 @@ function completionBars(v) {
 // Each designation as a bar split by learner status, with completion and score beside it
 function designationCard(v) {
   const rows = v.groupRows.designation;
-  const parts = [["completed", "Completed"], ["inProgress", "In Progress"], ["overdue", "Overdue"], ["notStarted", "Not Started"]];
-  const color = { completed: STATUS_COLOR.Completed, inProgress: STATUS_COLOR["In Progress"], overdue: STATUS_COLOR.Overdue, notStarted: STATUS_COLOR["Not Started"] };
+  const parts = [["completed", "Completed"], ["inProgress", "In Progress"], ["overdue", "Overdue"], ["notStarted", "Not Started"], ["didNotComplete", "Did Not Complete"]]
+    .filter(([k]) => k !== "didNotComplete" || rows.some((r) => r.didNotComplete));
+  const color = { completed: STATUS_COLOR.Completed, inProgress: STATUS_COLOR["In Progress"], overdue: STATUS_COLOR.Overdue, notStarted: STATUS_COLOR["Not Started"], didNotComplete: STATUS_COLOR["Did Not Complete"] };
   const most = Math.max(1, ...rows.map((r) => r.enrolments));
   return `
     <div class="card span3 desig-card">

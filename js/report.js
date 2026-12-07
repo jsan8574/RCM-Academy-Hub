@@ -46,6 +46,7 @@ const DEF = {
   throughput: "Of everyone who was ever enrolled, including those who dropped out, the share who completed the program. It shows how many people made it all the way through.",
   progress: "The average share of required steps finished, across active learners. 50% means learners are, on average, halfway through the journey.",
   overdue: "Active learners who haven't completed and are past their due date (their own date if they were given extra time).",
+  didNotComplete: "The program has ended, so these learners can no longer finish. They didn't complete every required step, for example they missed a live session and no make-up session was held. The % is out of active learners.",
   score: "The average of graded assessment scores. Surveys and ungraded steps aren't included.",
   stepDone: "Learners who completed this step, out of the active learners it is assigned to.",
   rowProgress: "Required steps finished, out of the required steps assigned to this learner.",
@@ -56,6 +57,7 @@ const L_STATUS = {
   "Due Soon":    { pill: "warn", color: "#e6a532", text: "Not finished, and due within the next 7 days." },
   Overdue:       { pill: "crit", color: "#d0504a", text: "Not finished, and past the due date." },
   "Not Started": { pill: "",     color: "#b4c4d2", text: "Enrolled, but hasn't started any step yet." },
+  "Did Not Complete": { pill: "crit", color: "#9e3a35", text: "The program has ended and the learner didn't finish every required step, for example they missed a live session and no make-up session was held. This is final." },
   "Dropped Out": { pill: "",     color: "#7d8c9a", hatch: true, text: "Left the program. Listed for reference with the reason, and not counted in the figures." },
 };
 const T_STATUS = {
@@ -200,6 +202,7 @@ function render(d) {
           <button type="button" class="text-btn" data-print>${icons.print} Print</button>
         </div>
       </header>
+      ${isClosed(p) && showLearners ? `<div class="notice info report-closed">${icons.check}<span>This program has ended${p.due_date ? ` (${fmt(p.due_date)})` : ""}. Learners who didn't finish every required step are shown as <b>Did Not Complete</b>. This is final, not overdue.</span></div>` : ""}
       ${legendSection(d, showLearners)}
       ${aboutSection(d)}
       ${notesSection(d)}
@@ -228,8 +231,8 @@ function legendSection(d, showLearners) {
         ${showLearners ? `
           <div><h3>Figures</h3>${defs([
             ["Learners", DEF.learners], ["Completed", DEF.completed], ["Throughput", DEF.throughput],
-            ["Average Progress", DEF.progress], ["Overdue", DEF.overdue], ["Average Score", DEF.score]])}</div>
-          <div><h3>Learner Statuses</h3>${defs(Object.entries(L_STATUS).map(([k, s]) => [k, s.text, swatch(s)]))}</div>
+            ["Average Progress", DEF.progress], isClosed(d.program) ? ["Did Not Complete", DEF.didNotComplete] : ["Overdue", DEF.overdue], ["Average Score", DEF.score]])}</div>
+          <div><h3>Learner Statuses</h3>${defs(Object.entries(statusDefs(isClosed(d.program))).map(([k, s]) => [k, s.text, swatch(s)]))}</div>
           <div><h3>When A Step Counts As Completed</h3>${defs(STEP_DONE_RULES)}
             <p class="muted small">A trainer can also mark a step completed for a learner, for example after an offline session.</p></div>` : ""}
         ${(d.sessions ?? []).length ? `
@@ -346,9 +349,14 @@ function funnel(rows) {
 // Training programs: learners
 // ---------------------------------------------------------------------
 const GROUPS = { department: "Department", designation: "Designation", market: "Market", manager: "Reporting Manager" };
-function learnerStatus(l) {
+// A program marked Completed (or Archived) has ended: anyone who hadn't finished is final, not overdue
+const isClosed = (p) => ["completed", "archived"].includes(p.status);
+const CLOSED_STATUSES = ["Completed", "Did Not Complete", "Dropped Out"];
+const statusDefs = (closed) => Object.fromEntries(Object.entries(L_STATUS).filter(([k]) => (closed ? CLOSED_STATUSES.includes(k) : k !== "Did Not Complete")));
+function learnerStatus(l, closed) {
   if (l.dropped_at) return "Dropped Out";
   if (l.pct >= 100) return "Completed";
+  if (closed) return "Did Not Complete";
   const due = l.due ? new Date(`${l.due}T23:59:59`).getTime() : null;
   if (due && due < Date.now()) return "Overdue";
   if (due && due - Date.now() <= 7 * DAY) return "Due Soon";
@@ -356,7 +364,13 @@ function learnerStatus(l) {
 }
 
 function learnersSection(d) {
-  d.learners.forEach((l) => { l.status = learnerStatus(l); });
+  d.closed = isClosed(d.program);
+  d.learners.forEach((l) => { l.status = learnerStatus(l, d.closed); });
+  // Live sessions each learner missed (absent, or partial), from Live Session Attendance
+  for (const x of d.sessions ?? []) {
+    for (const nm of x.absent_people ?? []) (d.missed ??= {})[nm] = [...(d.missed?.[nm] ?? []), x.title];
+    for (const pp of x.partial_people ?? []) (d.missed ??= {})[pp.name] = [...(d.missed?.[pp.name] ?? []), `${x.title} (partial)`];
+  }
   d.learners.sort((a, b) => !!a.dropped_at - !!b.dropped_at);   // drop-outs last
   const opts = (k) => [...new Set(d.learners.map((l) => l[k] || NOT_SET))].sort((a, b) => (a === NOT_SET) - (b === NOT_SET) || a.localeCompare(b));
   const groupSelects = Object.entries(GROUPS).filter(([k]) => opts(k).length > 1 || opts(k)[0] !== NOT_SET)
@@ -367,7 +381,7 @@ function learnersSection(d) {
       <h2>Learner Progress</h2>
       <div class="toolbar">
         <input class="input search" type="search" placeholder="Search learners" data-lf="q">
-        <select class="select" data-lf="status"><option value="">All Statuses</option>${Object.keys(L_STATUS).map((s) => `<option>${s}</option>`).join("")}</select>
+        <select class="select" data-lf="status"><option value="">All Statuses</option>${Object.keys(statusDefs(d.closed)).map((s) => `<option>${s}</option>`).join("")}</select>
         ${groupSelects}
         <span class="count" data-lcount></span>
       </div>
@@ -400,17 +414,19 @@ function drawLearners(d) {
   root.querySelector("[data-lcount]").textContent = `${rows.length} of ${plural(d.learners.length, "learner")}`;
   root.querySelector("[data-lkpi]").innerHTML = `
     <div class="kpi-grid five">
-      ${kpi("Learners", DEF.learners, `<b>${n}</b><span class="muted small">${count("In Progress") + count("Due Soon")} in progress · ${count("Not Started")} not started${count("Dropped Out") ? ` · ${count("Dropped Out")} dropped out` : ""}</span>`)}
+      ${kpi("Learners", DEF.learners, `<b>${n}</b><span class="muted small">${d.closed ? `${count("Completed")} completed · ${count("Did Not Complete")} did not complete` : `${count("In Progress") + count("Due Soon")} in progress · ${count("Not Started")} not started`}${count("Dropped Out") ? ` · ${count("Dropped Out")} dropped out` : ""}</span>`)}
       ${kpi("Completed", DEF.completed, `<b>${count("Completed")} <small>${pct(count("Completed"), n)}%</small></b><span class="muted small">of active learners</span>`)}
       ${kpi("Throughput", DEF.throughput, `<b>${pct(count("Completed"), rows.length)}%</b><span class="muted small">${count("Completed")} of ${plural(rows.length, "learner")} ever enrolled</span>`, "accent")}
       ${kpi("Average Progress", DEF.progress, `<b>${n ? Math.round(active.reduce((a, l) => a + l.pct, 0) / n) : 0}%</b><span class="muted small">${scores.length ? `average score ${Math.round(scores.reduce((a, b) => a + b, 0) / scores.length)}%` : "no scores yet"}</span>`)}
-      ${kpi("Overdue", DEF.overdue, `<b>${count("Overdue")}</b><span class="muted small">${count("Due Soon")} due within 7 days</span>`, count("Overdue") ? "warn" : "")}
+      ${d.closed
+        ? kpi("Did Not Complete", DEF.didNotComplete, `<b>${count("Did Not Complete")} <small>${pct(count("Did Not Complete"), n)}%</small></b><span class="muted small">program ended · final</span>`, count("Did Not Complete") ? "warn" : "")
+        : kpi("Overdue", DEF.overdue, `<b>${count("Overdue")}</b><span class="muted small">${count("Due Soon")} due within 7 days</span>`, count("Overdue") ? "warn" : "")}
     </div>`;
-  root.querySelector("[data-lstatus]").innerHTML = statusBar(counts, L_STATUS, rows.length, "learner");
+  root.querySelector("[data-lstatus]").innerHTML = statusBar(counts, statusDefs(d.closed), rows.length, "learner");
   root.querySelector("[data-lfunnel]").innerHTML = funnel(rows);
   root.querySelector("[data-lrows]").innerHTML = rows.length ? rows.map((l) => `
     <tr><td class="name"><strong>${esc(l.name)}</strong><span>${esc([l.designation, l.market].filter(Boolean).join(" · "))}</span></td>
-      <td><span class="pill ${L_STATUS[l.status].pill}" ${tip(l.status, L_STATUS[l.status].text)}>${l.status}</span>${l.drop_reason ? `<div class="muted small">${esc(l.drop_reason)}</div>` : ""}</td>
+      <td><span class="pill ${L_STATUS[l.status].pill}" ${tip(l.status, L_STATUS[l.status].text)}>${l.status}</span>${l.drop_reason ? `<div class="muted small">${esc(l.drop_reason)}</div>` : ""}${l.status === "Did Not Complete" && d.missed?.[l.name] ? `<div class="muted small">Missed: ${esc(d.missed[l.name].join(", "))}</div>` : ""}</td>
       <td data-sort="${l.pct}">${meter(l.pct)} <span class="muted small">${l.done} of ${l.total}</span></td>
       <td>${l.avg_score == null ? "" : `${l.avg_score}%`}</td>
       <td data-sort="${l.due ?? ""}">${fmt(l.due)}</td>
