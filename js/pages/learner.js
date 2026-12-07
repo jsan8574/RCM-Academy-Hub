@@ -132,8 +132,9 @@ async function loadEnrollments(programId = null) {
     if (programId) q = q.eq("program_id", programId);
     const { data: rows, error } = await q;
     if (error) throw error;
-    // Learners never see drafts, or programs they've dropped out of
-    enrollments = rows.filter((e) => e.program && e.program.status !== "draft" && !e.dropped_at);
+    // Learners never see drafts, or programs they've dropped out of.
+    // The Learner View still shows a draft (with a notice) so it can be checked before going live.
+    enrollments = rows.filter((e) => e.program && (mode.preview || e.program.status !== "draft") && !e.dropped_at);
   }
 
   const programIds = enrollments.map((e) => e.program_id);
@@ -366,7 +367,7 @@ async function programPage(main, ctx, programId) {
   main.innerHTML = `<div data-root>
     ${backLink("back-link page-back reveal")}
 
-    ${p.status === "draft" ? '<div class="notice info" style="margin-top:10px">This program is a draft. Learners can\'t see it until it\'s scheduled or live.</div>' : ""}
+    ${p.status === "draft" ? `<div class="notice warn" style="margin-top:10px"><span><b>This program is still a Draft</b>, so ${mode.learnerId ? esc(firstName) + " can't" : "learners can't"} see it yet. This preview shows what they'll see once you click <b>Schedule</b> or <b>Go Live</b>.</span></div>` : ""}
     ${p.status === "on_hold" ? `<div class="notice" style="margin-top:10px">This program is on hold. Steps are paused until the ${team()} resumes it.</div>` : ""}
     ${p.status === "scheduled" ? `<div class="notice info" style="margin-top:10px">This program starts ${p.start_date ? esc(fmtDate(p.start_date)) : "soon"}. Steps open once it begins.</div>` : ""}
 

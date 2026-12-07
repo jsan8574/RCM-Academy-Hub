@@ -150,11 +150,12 @@ function participantsOf(rows) {
 // Who is who: enrolled learners, staff, people with accounts
 // ---------------------------------------------------------------------
 async function loadContext(program, step) {
-  const [{ data: enrolled, error }, { data: progress }, { data: people }, { data: delivery }] = await Promise.all([
+  const [{ data: enrolled, error }, { data: progress }, { data: people }, { data: delivery }, { data: reasons }] = await Promise.all([
     sb.from("enrollments").select("id, learner_id, learner:profiles(full_name, email), enrollment_exclusions(step_id)").eq("program_id", program.id),
     sb.from("step_progress").select("enrollment_id, status").eq("step_id", step.id),
     sb.from("profiles").select("*"),
     sb.from("session_delivery").select("*").eq("step_id", step.id).maybeSingle(),
+    sb.from("session_partial_reasons").select("email, reason, note").eq("step_id", step.id),   // update 32; empty before it
   ]);
   if (error) throw error;
   const mine = (enrolled ?? []).filter((e) => !(e.enrollment_exclusions ?? []).some((x) => x.step_id === step.id));
@@ -165,6 +166,7 @@ async function loadContext(program, step) {
     profileBy: new Map((people ?? []).map((p) => [String(p.email ?? "").toLowerCase(), p])),
     team: (people ?? []).filter((p) => ["admin", "ld"].includes(p.role) && p.is_active).sort((a, b) => a.full_name.localeCompare(b.full_name)),
     delivery: delivery ?? null,
+    why: new Map((reasons ?? []).map((r) => [r.email, { reason: r.reason, note: r.note ?? "" }])),
   };
 }
 
@@ -206,6 +208,31 @@ const statusCell = (c) => `<span class="pill ${STATUS[c.kind][1]}">${STATUS[c.ki
   c.done && c.tier !== "present" ? ' <span class="muted small">· Marked Attended By Staff</span>' : ""}`;
 const timeCell = (p, c) => `${fmtMin(p.minutes)} <span class="muted small">(${c.pct}%)</span>`;
 const RULES = `<b>Present</b>: stayed 75% or more, marked attended automatically · <b>Partial</b>: 25–74%, not marked (tick in Attendance if it should count) · <b>Absent</b>: under 25%`;
+
+// Partial attendance: Admin or the trainer gives a short reason for each one (update 32)
+export const PARTIAL_REASONS = ["Joined Late", "Left Early", "Joined Late And Left Early", "Connection Or Technical Issues",
+  "Called Away For Work", "Schedule Conflict", "Other"];
+const whyCell = (email, cur = {}, flag = false) => `<div class="ta-why ${flag && !cur.reason ? "missing" : ""}" data-why="${esc(email)}">
+  <select class="select" aria-label="Reason for partial attendance"><option value="">Choose A Reason…</option>${
+    PARTIAL_REASONS.map((r) => `<option ${r === cur.reason ? "selected" : ""}>${esc(r)}</option>`).join("")}</select>
+  <input class="input" maxlength="300" placeholder="Note (Optional)" value="${esc(cur.note ?? "")}" aria-label="Note"></div>`;
+// Keeps the reasons typed in a table in step with a Map (email → { reason, note })
+function trackWhy(tbody, why) {
+  const sync = (ev) => {
+    const box = ev.target.closest("[data-why]");
+    if (!box) return;
+    why.set(box.dataset.why, { reason: box.querySelector("select").value, note: box.querySelector("input").value.trim() });
+    if (box.querySelector("select").value) box.classList.remove("missing");
+  };
+  tbody.addEventListener("change", sync);
+  tbody.addEventListener("input", sync);
+}
+// Enrolled learners' total time in the session
+const learnerTime = (list) => list.filter(({ c }) => c.e).reduce((a, { p }) => a + Number(p.minutes || 0), 0);
+const partialNotice = (n, missing, saved) => n ? `<div class="notice ${missing ? "warn" : "info"}" style="margin:0">
+  <b>${n} Partial Attendance</b> · ${missing
+    ? `${missing} still need${missing === 1 ? "s" : ""} a short reason. Choose one in the Reason column${saved ? " and click <b>Save Reasons</b>" : ""}.`
+    : "A reason is recorded for each."}</div>` : "";
 
 function countsOf(list, absent) {
   const counts = Object.fromEntries(Object.keys(STATUS).map((k) => [k, 0]));
@@ -323,7 +350,7 @@ function reviewImport(program, step, { people, actual }, ctx, fileName, after) {
       <p class="muted small" style="margin:0">${RULES}</p>
       <div data-sum></div>
       <div class="table-wrap" style="max-height:40vh"><table class="data">
-        <thead><tr><th>Name</th><th>In Meeting</th><th>Status</th></tr></thead>
+        <thead><tr><th>Name</th><th>In Meeting</th><th>Status</th><th>Reason <span class="muted small">(Partial Only)</span></th></tr></thead>
         <tbody data-rows></tbody></table></div>
       <p class="muted small" style="margin:0">People not listed as enrolled are kept with this session. If they were present, they're marked attended as soon as they're enrolled. They don't count toward completion or the dashboards until then.</p>`,
     submitLabel: variance ? "Confirm And Mark Attendance" : "Save And Mark Attendance",
@@ -331,6 +358,12 @@ function reviewImport(program, step, { people, actual }, ctx, fileName, after) {
   });
 
   async function save(f, confirm) {
+    // Each partial attendee needs a short reason (not needed when the length is confirmed later)
+    const partial = current().filter(({ c }) => c.kind === "partial").map(({ p }) => p.email);
+    if (!variance || confirm) {
+      const left = partial.filter((e) => !why.get(e)?.reason);
+      if (left.length) { draw(true); throw new Error(`Choose a reason for ${left.length} partial attendee${left.length === 1 ? "" : "s"} (Reason column).`); }
+    }
     const rows = people.map((p) => ({
       full_name: p.full_name, email: p.email || null, role: p.role || null,
       first_join: p.first_join?.toISOString() ?? null, last_leave: p.last_leave?.toISOString() ?? null, minutes: p.minutes,
@@ -342,6 +375,11 @@ function reviewImport(program, step, { people, actual }, ctx, fileName, after) {
       p_confirm: variance && confirm ? { basis: f.querySelector("[name=basis]:checked").value, reason: f.reason.value, note: f.note.value.trim() } : null,
     });
     if (error) throw error;
+    const items = partial.filter((e) => why.get(e)?.reason).map((e) => ({ email: e, ...why.get(e) }));
+    if (items.length) {
+      const { error: e2 } = await sb.rpc("save_partial_reasons", { p_step: step.id, p_items: items });
+      if (e2) toast(/save_partial_reasons|schema cache/i.test(e2.message) ? "Attendance saved. Run database update 32 to keep the partial reasons." : e2.message, "err");
+    }
     toast(data?.status === "needs_confirmation"
       ? "Report saved. The session is flagged until its length is confirmed."
       : `Report saved. ${data?.marked ?? 0} learner${data?.marked === 1 ? "" : "s"} marked present.`);
@@ -358,18 +396,28 @@ function reviewImport(program, step, { people, actual }, ctx, fileName, after) {
   }
 
   const absent = ctx.enrolled.filter((e) => !people.some((p) => p.email && p.email === String(e.learner?.email ?? "").toLowerCase()));
-  const draw = () => {
+  const why = new Map(ctx.why);   // reasons from an earlier import of this session are kept
+  const current = () => {
     const basis = variance ? form.querySelector("[name=basis]:checked").value : "scheduled";
     const length = basis === "actual" ? actual.minutes : sched;
-    const list = people.map((p) => ({ p, c: classify(p, ctx, length) }));
-    form.querySelector("[data-sum]").innerHTML = chips(countsOf(list, absent));
+    return people.map((p) => ({ p, c: classify(p, ctx, length) }));
+  };
+  const draw = (flag = false) => {
+    const list = current();
+    const partial = list.filter(({ c }) => c.kind === "partial");
+    const n = list.filter(({ c }) => c.e).length;
+    form.querySelector("[data-sum]").innerHTML = `${chips(countsOf(list, absent))}
+      <p class="muted small" style="margin:6px 0 0">Total learner time in this session: <b>${fmtMin(learnerTime(list))}</b> across ${n} enrolled learner${n === 1 ? "" : "s"}.</p>
+      ${partialNotice(partial.length, partial.filter(({ p }) => !why.get(p.email)?.reason).length, false)}`;
     form.querySelector("[data-rows]").innerHTML = list.sort((a, b) => ORDER.indexOf(a.c.kind) - ORDER.indexOf(b.c.kind) || b.c.pct - a.c.pct)
       .map(({ p, c }) => `<tr><td class="name"><strong>${esc(p.full_name)}</strong><span>${esc(p.email || "No email in report")}</span></td>
-        <td style="white-space:nowrap">${timeCell(p, c)}</td><td>${statusCell(c)}</td></tr>`).join("")
+        <td style="white-space:nowrap">${timeCell(p, c)}</td><td>${statusCell(c)}</td>
+        <td>${c.kind === "partial" ? whyCell(p.email, why.get(p.email), flag) : ""}</td></tr>`).join("")
       + absent.map((e) => `<tr><td class="name"><strong>${esc(e.learner?.full_name ?? "")}</strong><span>${esc(e.learner?.email ?? "")}</span></td><td>–</td>
-        <td><span class="pill ${STATUS.absent[1]}">${STATUS.absent[0]}</span></td></tr>`).join("");
+        <td><span class="pill ${STATUS.absent[1]}">${STATUS.absent[0]}</span></td><td></td></tr>`).join("");
   };
-  form.querySelectorAll("[name=basis]").forEach((r) => r.addEventListener("change", draw));
+  trackWhy(form.querySelector("[data-rows]"), why);
+  form.querySelectorAll("[name=basis]").forEach((r) => r.addEventListener("change", () => draw()));
   draw();
 }
 
@@ -398,6 +446,11 @@ export async function showTeamsReport(program, step, after) {
   const counts = countsOf(list, absent);
   const nameOf = (id) => ctx.team.find((s) => s.id === id)?.full_name ?? [...ctx.profileBy.values()].find((p) => p.id === id)?.full_name ?? "Former Member";
   const sched = Number(d?.scheduled_minutes ?? 0), act = Number(d?.actual_minutes ?? 0);
+  const why = new Map(ctx.why);
+  const partial = list.filter(({ c }) => c.kind === "partial");
+  const missingWhy = partial.filter(({ p }) => !why.get(p.email)?.reason).length;
+  const enrolledIn = list.filter(({ c }) => c.e).length;
+  const timeBox = `<div><span>Learner Time</span><b>${fmtMin(learnerTime(list))}</b><em>${enrolledIn} enrolled learner${enrolledIn === 1 ? "" : "s"} · ${partial.length} partial</em></div>`;
 
   const { form } = openModal({
     title: `Teams Report: ${step.title}`,
@@ -405,7 +458,7 @@ export async function showTeamsReport(program, step, after) {
     wide: true,
     body: `
       ${d ? deliveryPanel(sched, act, timeRange(step.session_start, step.session_end), timeRange(d.actual_start, d.actual_end),
-        `<div><span>Counted Against</span><b>${pending ? "Not Confirmed" : `${d.basis === "actual" ? "Actual" : "Scheduled"} (${fmtMin(length)})`}</b><em>${esc(d.reason ?? (d.status === "matched" ? "Ran as scheduled" : ""))}${d.note ? ` · ${esc(d.note)}` : ""}</em></div>`) : ""}
+        `<div><span>Counted Against</span><b>${pending ? "Not Confirmed" : `${d.basis === "actual" ? "Actual" : "Scheduled"} (${fmtMin(length)})`}</b><em>${esc(d.reason ?? (d.status === "matched" ? "Ran as scheduled" : ""))}${d.note ? ` · ${esc(d.note)}` : ""}</em></div>${timeBox}`) : ""}
       ${pending ? `<div class="notice warn ta-confirm">
           <strong>Session Length Needs Confirmation</strong>
           <span>The session ran ${diffText(act, sched)} than scheduled. Nobody is marked attended, and no delivered hours are logged, until this is confirmed. The statuses below are provisional (measured against the scheduled length).</span>
@@ -421,17 +474,19 @@ export async function showTeamsReport(program, step, after) {
           </div></details>` : ""}
       <p class="muted small" style="margin:0">${RULES}</p>
       ${chips(counts)}
+      ${partialNotice(partial.length, missingWhy, true)}
       ${counts.not_enrolled ? `<div class="notice info" style="margin:0">${counts.not_enrolled} ${counts.not_enrolled === 1 ? "person isn't" : "people aren't"} listed as enrolled. Enroll them here. Anyone new was added to People as a draft (no login yet): fill in their details there, then create a login. If they were present, their attendance updates automatically once enrolled. Until then they don't count toward completion or the dashboards.</div>` : ""}
       <div class="table-wrap" style="max-height:44vh"><table class="data">
-        <thead><tr><th>Name</th><th>In Meeting</th><th>Status</th><th></th></tr></thead>
+        <thead><tr><th>Name</th><th>In Meeting</th><th>Status</th><th>${partial.length ? 'Reason <span class="muted small">(Partial Only)</span>' : ""}</th><th></th></tr></thead>
         <tbody data-report>${list.map(({ p, c }) => `
           <tr><td class="name"><strong>${esc(p.full_name)}</strong><span>${esc(p.email || "No email in report")}</span></td>
             <td style="white-space:nowrap">${timeCell(p, c)}</td><td>${statusCell(c)}</td>
+            <td>${c.kind === "partial" ? whyCell(p.email, why.get(p.email), true) : ""}</td>
             <td class="actions">${c.kind === "not_enrolled"
               ? c.prof ? `${c.prof.is_draft ? '<span class="pill warn" title="Fill in their details in People, then create a login">Draft</span> ' : ""}<button type="button" class="btn sm primary" data-enroll="${c.prof.id}">Enroll</button>` : '<a class="btn sm" href="#/people">Add In People</a>'
               : ""}</td></tr>`).join("")}
           ${absent.map((e) => `<tr><td class="name"><strong>${esc(e.learner?.full_name ?? "")}</strong><span>${esc(e.learner?.email ?? "")}</span></td><td>–</td>
-            <td><span class="pill ${STATUS.absent[1]}">${STATUS.absent[0]}</span>${ctx.done.has(e.id) ? ' <span class="muted small">· Marked Attended By Staff</span>' : ""}</td><td></td></tr>`).join("")}
+            <td><span class="pill ${STATUS.absent[1]}">${STATUS.absent[0]}</span>${ctx.done.has(e.id) ? ' <span class="muted small">· Marked Attended By Staff</span>' : ""}</td><td></td><td></td></tr>`).join("")}
         </tbody></table></div>`,
     submitLabel: "Close",
     cancelLabel: "",
@@ -462,16 +517,34 @@ export async function showTeamsReport(program, step, after) {
     reopen();
   });
 
+  trackWhy(form.querySelector("[data-report]"), why);
+  if (partial.length) {
+    form.querySelector("[type=submit]").insertAdjacentHTML("beforebegin", '<button type="button" class="btn" data-save-why>Save Reasons</button>');
+    form.querySelector("[data-save-why]").addEventListener("click", async (ev) => {
+      const items = partial.map(({ p }) => ({ email: p.email, reason: why.get(p.email)?.reason ?? "", note: why.get(p.email)?.note ?? "" }));
+      ev.target.disabled = true;
+      const { error: err } = await sb.rpc("save_partial_reasons", { p_step: step.id, p_items: items });
+      if (err) {
+        ev.target.disabled = false;
+        return toast(/save_partial_reasons|schema cache/i.test(err.message) ? "Run database update 32 first." : err.message, "err");
+      }
+      const left = items.filter((x) => !x.reason).length;
+      toast(left ? `Saved. ${left} partial attendee${left === 1 ? " still needs" : "s still need"} a reason.` : "Reasons saved.");
+      reopen();
+    });
+  }
   form.querySelector("[type=submit]").insertAdjacentHTML("beforebegin", `<button type="button" class="btn" data-xlsx>${icons.download} Export Excel</button>`);
   form.querySelector("[data-xlsx]").addEventListener("click", async () => {
     await loadScript(LIBS.xlsx);
     const XLSX = window.XLSX;
     const data = [
       ...list.map(({ p, c }) => ({ Name: p.full_name, Email: p.email ?? "", Role: p.role ?? "", "First Join": p.first_join ? new Date(p.first_join) : "",
-        "Last Leave": p.last_leave ? new Date(p.last_leave) : "", "Minutes In Meeting": Number(p.minutes), "% Of Session": c.pct,
-        Attendance: STATUS[c.tier][0] + (pending ? " (Provisional)" : ""), Enrolled: c.kind === "not_enrolled" ? "Not Listed As Enrolled" : c.kind === "staff" ? "Organizer / Staff" : "Yes" })),
+        "Last Leave": p.last_leave ? new Date(p.last_leave) : "", "Minutes In Meeting": Number(p.minutes),
+        "Hours In Meeting": Math.round((Number(p.minutes) / 60) * 100) / 100, "% Of Session": c.pct,
+        Attendance: STATUS[c.tier][0] + (pending ? " (Provisional)" : ""), Enrolled: c.kind === "not_enrolled" ? "Not Listed As Enrolled" : c.kind === "staff" ? "Organizer / Staff" : "Yes",
+        "Partial Reason": c.kind === "partial" ? why.get(p.email)?.reason ?? "Not Given Yet" : "", "Reason Note": c.kind === "partial" ? why.get(p.email)?.note ?? "" : "" })),
       ...absent.map((e) => ({ Name: e.learner?.full_name ?? "", Email: e.learner?.email ?? "", Role: "", "First Join": "", "Last Leave": "",
-        "Minutes In Meeting": 0, "% Of Session": 0, Attendance: STATUS.absent[0], Enrolled: "Yes" })),
+        "Minutes In Meeting": 0, "Hours In Meeting": 0, "% Of Session": 0, Attendance: STATUS.absent[0], Enrolled: "Yes", "Partial Reason": "", "Reason Note": "" })),
     ];
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(data), "Attendance");
@@ -480,6 +553,9 @@ export async function showTeamsReport(program, step, after) {
       Status: { matched: "Ran As Scheduled", confirmed: "Confirmed", needs_confirmation: "Needs Confirmation" }[d.status],
       "Counted Against": pending ? "" : d.basis === "actual" ? "Actual" : "Scheduled", Reason: d.reason ?? "", Note: d.note ?? "",
       "Delivered By": (d.trainer_ids ?? []).map(nameOf).join(", "),
+      Present: counts.present, "Partial Attendance": partial.length, "Partial Without Reason": missingWhy,
+      Absent: counts.brief + counts.low + counts.absent,
+      "Total Learner Hours": Math.round((learnerTime(list) / 60) * 100) / 100,
     }]), "Session");
     XLSX.writeFile(wb, `${safeName(`${program.title} - ${step.title} - Attendance`)}.xlsx`);
   });

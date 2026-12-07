@@ -31,6 +31,9 @@ function workingDays(a, b) {
 const INFO = '<svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></svg>';
 const tip = (title, text) => `data-tip-title="${esc(title)}" data-tip="${esc(text)}"`;
 const DEF = {
+  present: "Learners who stayed 75% or more of the session (from the Teams report).",
+  partial: "Learners who stayed 25–74% of the session. The trainer records a short reason for each, such as joining late or leaving early.",
+  learnerTime: "All enrolled learners' time in the session added up, from the Teams report.",
   learners: "People enrolled in this program who are still taking part. Anyone who dropped out is listed in the table but not counted in the figures.",
   completed: "Learners who finished every required step of the learning journey. Optional steps aren't needed. The % is out of active learners (drop-outs not counted).",
   throughput: "Of everyone who was ever enrolled, including those who dropped out, the share who completed the program. It shows how many people made it all the way through.",
@@ -72,14 +75,20 @@ async function start() {
   const token = kind ? hash.slice(kind.length + 1) : hash;
   const rpc = { hours: "hours_report_data", dashboard: "dashboard_report_data" }[kind] ?? "report_data";
   let data = null;
+  const call = async (name) => {
+    const r = await fetch(`${SUPABASE_URL}/rest/v1/rpc/${name}`, {
+      method: "POST",
+      headers: { apikey: SUPABASE_KEY, "content-type": "application/json" },
+      body: JSON.stringify({ p_token: token }),
+    });
+    return r.ok ? r.json() : null;
+  };
   if (/^[0-9a-f]{64}$/.test(token)) {
     try {
-      const r = await fetch(`${SUPABASE_URL}/rest/v1/rpc/${rpc}`, {
-        method: "POST",
-        headers: { apikey: SUPABASE_KEY, "content-type": "application/json" },
-        body: JSON.stringify({ p_token: token }),
-      });
-      if (r.ok) data = await r.json();
+      // A program's report also gets its live-session attendance (update 32; skipped if not run yet)
+      const [main, sessions] = await Promise.all([call(rpc), kind ? null : call("report_session_data").catch(() => null)]);
+      data = main;
+      if (data && Array.isArray(sessions)) data.sessions = sessions;
     } catch { /* shown below */ }
   }
   if (!data) {
@@ -392,6 +401,18 @@ function drawLearners(d) {
 // ---------------------------------------------------------------------
 // Learning journey: the program's agenda, with completion for each step
 // ---------------------------------------------------------------------
+// A live session's attendance from its Teams report: present, partial (with reasons), learner time
+function sessionLine(x) {
+  const reasons = Object.entries(x.reasons ?? {}).sort((a, b) => b[1] - a[1]).map(([r, n]) => `${r} ${n}`).join(", ");
+  const unexplained = Number(x.partial) - Object.values(x.reasons ?? {}).reduce((a, n) => a + Number(n), 0);
+  const parts = [
+    `<span ${tip("Present", DEF.present)} tabindex="0"><b>${x.present}</b> Present</span>`,
+    `<span ${tip("Partial Attendance", DEF.partial)} tabindex="0"><b>${x.partial}</b> Partial${reasons ? ` (${esc(reasons)}${unexplained > 0 ? `, No Reason Yet ${unexplained}` : ""})` : ""}</span>`,
+    `<span ${tip("Learner Time", DEF.learnerTime)} tabindex="0"><b>${fmtMin(Math.round(Number(x.minutes)))}</b> Total Learner Time</span>`,
+  ];
+  return `<div class="session-line">${parts.join('<i aria-hidden="true">·</i>')}</div>`;
+}
+
 function journeySection(d) {
   const when = (s) => {
     if (s.session_start) return `${fmtTime(s.session_start)}${s.session_end ? ` – ${new Date(s.session_end).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })}` : ""}`;
@@ -405,6 +426,7 @@ function journeySection(d) {
       <ol class="agenda card">
         ${d.steps.map((s, i) => {
           const p = pct(s.completed, s.assigned);
+          const live = (d.sessions ?? []).find((x) => x.title === s.title && x.session_start === s.session_start);
           return `
           <li>
             <span class="agenda-num">${i + 1}</span>
@@ -412,6 +434,7 @@ function journeySection(d) {
               <strong>${esc(s.title)}</strong>
               <span class="agenda-meta">${[esc(STEP_TYPE[s.type]?.short ?? s.type), s.required ? "" : "Optional", when(s) && esc(when(s)), s.standard_minutes ? `About ${fmtMin(s.standard_minutes)}` : ""].filter(Boolean).join(" · ")}</span>
               ${s.description ? `<p>${esc(s.description)}</p>` : ""}
+              ${live ? sessionLine(live) : ""}
             </div>
             <div class="agenda-done" ${tip(`${s.completed} of ${s.assigned} completed (${p}%)`, DEF.stepDone)} tabindex="0">
               ${s.assigned ? `${meter(p)}<span class="muted small">${s.completed} of ${s.assigned} completed${s.avg_score == null ? "" : ` · avg score ${s.avg_score}%`}</span>` : '<span class="muted small">Not assigned yet</span>'}
