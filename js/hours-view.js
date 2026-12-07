@@ -55,9 +55,17 @@ export function hoursView(d, filters, { linked = true, tip = () => "" } = {}) {
   const capTo = to && to < today() ? to : today();
   const capDays = workDays(capFrom, capTo).length || 1;
   const people = team.filter((p) => p.is_active && (!filters.person || p.id === filters.person));
-  const util = people.map((p) => ({ p, h: byPersonH[p.id] ?? 0, pct: Math.round(((byPersonH[p.id] ?? 0) / (capDays * HOURS_PER_DAY)) * 100) }))
-    .sort((a, b) => b.h - a.h);
-  const teamPct = people.length ? Math.round((totalH / (capDays * HOURS_PER_DAY * people.length)) * 100) : 0;
+  // Each person's own holidays (update 34) on working days so far in the period are left out of their capacity
+  const capSet = new Set(workDays(capFrom, capTo));
+  const offDays = {};
+  for (const x of d.holidays ?? []) if (capSet.has(x.holiday_date)) (offDays[x.person_id] ??= new Set()).add(x.holiday_date);
+  const util = people.map((p) => {
+    const off = offDays[p.id]?.size ?? 0, days = Math.max(0, capDays - off), h = byPersonH[p.id] ?? 0;
+    return { p, h, off, days, pct: days ? Math.round((h / (days * HOURS_PER_DAY)) * 100) : null };
+  }).sort((a, b) => b.h - a.h);
+  const capH = util.reduce((a, u) => a + u.days * HOURS_PER_DAY, 0);
+  const teamPct = capH ? Math.round((totalH / capH) * 100) : 0;
+  const offTotal = util.reduce((a, u) => a + u.off, 0);
 
   // Needs attention: each owner's overdue, due in the next 7 days, and blocked tasks
   const soon = addDays(today(), 7);
@@ -101,7 +109,7 @@ export function hoursView(d, filters, { linked = true, tip = () => "" } = {}) {
       ${kpiBox("", "", `<span class="label">Done ${esc(PERIODS[filters.period])}${info}</span><b>${doneIn.length}</b><span class="muted small">${filters.period === "all" ? "tasks finished" : `of ${dueIn.length} due in this period`}</span>`,
         tip(`Done ${PERIODS[filters.period]}`, "Tasks marked Done in this period, compared with the tasks due in it."))}
       ${kpiBox("", "", `<span class="label">Hours Logged${info}</span><b>${fmtH(totalH)}</b><span class="muted small">${people.length ? `utilization ${teamPct}% (${HOURS_PER_DAY} h/day, Mon–Fri)` : ""}</span>`,
-        tip("Hours Logged", `Time the team logged on tasks in this period, including live sessions they delivered or sat in on. Utilization = hours logged ÷ (working days so far × ${HOURS_PER_DAY} h × team members).`))}
+        tip("Hours Logged", `Time the team logged on tasks in this period, including live sessions they delivered or sat in on. Utilization = hours logged ÷ (each member's working days so far, minus their own holidays, × ${HOURS_PER_DAY} h).`))}
     </div>
 
     <section class="card ${shownAtt.length ? "thd-attention" : ""}" style="margin-top:12px">
@@ -125,10 +133,11 @@ export function hoursView(d, filters, { linked = true, tip = () => "" } = {}) {
         }).join("")}</div>`
           : `<p class="muted" style="margin:0">No time logged in this period.${linked ? " Use Log Time on any task." : ""}</p>`}
       </section>
-      <section class="card"><h2 class="section-title">Team Utilization</h2>
+      <section class="card"><div class="thd-card-head"><h2 class="section-title">Team Utilization</h2>
+          ${linked ? `<button type="button" class="text-btn" data-holidays>${icons.calendar} My Holidays</button>` : ""}</div>
         ${util.length ? `<div class="thd-bars">${util.map((u) => `
-          <button type="button" class="thd-bar" data-person="${u.p.id}" title="Show only ${esc(u.p.full_name)}"><span>${esc(u.p.full_name)}</span><i><b class="${u.pct > 100 ? "over" : ""}" style="width:${pct(u.pct)}"></b></i><em>${u.pct}% · ${fmtH(u.h)}</em></button>`).join("")}</div>
-          <p class="muted small" style="margin:8px 0 0">Hours logged ÷ (${capDays} working day${capDays === 1 ? "" : "s"} so far × ${HOURS_PER_DAY} h).</p>`
+          <button type="button" class="thd-bar" data-person="${u.p.id}" title="${u.off ? `${u.off} holiday${u.off === 1 ? "" : "s"}: ${esc([...offDays[u.p.id]].sort().map((x) => `${fmtDay(x)} ${(d.holidays ?? []).find((h) => h.person_id === u.p.id && h.holiday_date === x)?.name ?? ""}`.trim()).join(", "))}` : `Show only ${esc(u.p.full_name)}`}"><span>${esc(u.p.full_name)}${u.off ? ` <small class="muted">· ${u.off} holiday${u.off === 1 ? "" : "s"}</small>` : ""}</span><i><b class="${u.pct > 100 ? "over" : ""}" style="width:${pct(u.pct ?? 0)}"></b></i><em>${u.pct == null ? "On Holiday" : `${u.pct}%`} · ${fmtH(u.h)}</em></button>`).join("")}</div>
+          <p class="muted small" style="margin:8px 0 0">Hours logged ÷ (${capDays} working day${capDays === 1 ? "" : "s"} so far${offTotal ? ", minus each person's own holidays," : ""} × ${HOURS_PER_DAY} h).</p>`
           : '<p class="muted" style="margin:0">No team members yet.</p>'}
       </section>
     </div>

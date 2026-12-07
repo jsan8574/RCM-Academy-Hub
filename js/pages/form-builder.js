@@ -113,9 +113,10 @@ export async function renderFormBuilder(main, program, stepId) {
         <p>${isQuiz ? "Add sections and questions, mark the correct answers and set the points." : `Add sections and questions. Learners answer inside ${brand.platform}.`}</p>
       </div>
       <div class="top-actions">
-        <button class="btn sm subtle" data-template>${icons.download} Download Template</button>
-        <label class="btn sm subtle">${icons.upload} Import From Template<input type="file" accept=".xlsx,.xls,.csv" data-import hidden></label>
-        <a class="btn sm subtle" href="#/preview/new/${program.id}/${kind}/${step.id}">${icons.eye} Preview</a>
+        ${isQuiz ? "" : `<button type="button" class="text-btn" data-latest>${icons.copy} Use Latest Survey Questions</button>`}
+        <button type="button" class="text-btn" data-template>${icons.download} Download Template</button>
+        <label class="text-btn">${icons.upload} Import From Template<input type="file" accept=".xlsx,.xls,.csv" data-import hidden></label>
+        <a class="text-btn" href="#/preview/new/${program.id}/${kind}/${step.id}">${icons.eye} Preview</a>
         <button class="btn primary" data-save>Save</button>
       </div>
     </header>
@@ -279,6 +280,8 @@ export async function renderFormBuilder(main, program, stepId) {
     const points = state.sections.reduce((a, s) => a + s.questions.reduce((b, q) => b + (Number(q.points) || 0), 0), 0);
     box.innerHTML = `
       ${settingsHtml()}
+      ${!isQuiz && !total ? `<div class="notice info fb-latest">New survey? Start from the questions of your most recent survey, then change what you need.
+        <button type="button" class="text-btn" data-latest>${icons.copy} Use Latest Survey Questions</button></div>` : ""}
       <div class="fb-summary"><span>${total} Question${total === 1 ? "" : "s"}</span>${isQuiz ? `<span>${points} Total Point${points === 1 ? "" : "s"}</span>` : ""}<span>${state.sections.length} Section${state.sections.length === 1 ? "" : "s"}</span></div>
       ${state.sections.map((sec, si) => `
         <section class="card fb-section" data-s="${si}">
@@ -686,6 +689,53 @@ export async function renderFormBuilder(main, program, stepId) {
       toast(`Couldn't read that file: ${err.message}`, "err");
     }
   });
+
+  // Use Latest Survey Questions: copy the questions of another survey (the most recently
+  // edited one is picked; any recent survey in the department can be chosen instead)
+  const useLatest = async () => {
+    const { data, error } = await sb.from("program_steps")
+      .select("id, title, updated_at, program:programs(title), assessment_questions(count)")
+      .eq("step_type", "survey").neq("id", step.id).order("updated_at", { ascending: false }).limit(40);
+    if (error) { toast(error.message, "err"); return; }
+    const surveys = (data ?? []).filter((x) => (x.assessment_questions?.[0]?.count ?? 0) > 0).slice(0, 15);
+    if (!surveys.length) { toast("There's no other survey with questions yet.", "err"); return; }
+    const existing = state.sections.reduce((a, sec) => a + sec.questions.length, 0);
+    const label = (x, i) => `${x.title} · ${x.program?.title ?? ""} · ${x.assessment_questions[0].count} question${x.assessment_questions[0].count === 1 ? "" : "s"}${i === 0 ? " (Latest)" : ""}`;
+    openModal({
+      title: "Use Latest Survey Questions",
+      intro: "Copies the sections and questions. The other survey and its answers aren't changed.",
+      body: `
+        <label class="field">Copy From
+          <select class="input" name="from">${surveys.map((x, i) => `<option value="${x.id}">${esc(label(x, i))}</option>`).join("")}</select>
+          <span class="hint">The most recently edited survey is picked for you.</span></label>
+        ${existing ? `<label class="check"><input type="checkbox" name="replace"> Replace the ${existing} existing question${existing === 1 ? "" : "s"} (otherwise they are kept and the copied ones added after)</label>` : ""}`,
+      submitLabel: "Use These Questions",
+      onSubmit: async (f) => {
+        const from = f.from.value;
+        const [{ data: secs, error: e1 }, { data: qs, error: e2 }] = await Promise.all([
+          sb.from("form_sections").select("*").eq("step_id", from).order("position"),
+          sb.from("assessment_questions").select("*").eq("step_id", from).order("position"),
+        ]);
+        if (e1 || e2) throw e1 || e2;
+        const copied = (secs ?? []).map((x) => ({ id: null, from: x.id, title: x.title ?? "", description: x.description ?? "", ask: null, questions: [] }));
+        const loose = [];
+        for (const q of qs ?? []) {
+          const sec = copied.find((x) => x.from === q.section_id);
+          (sec ? sec.questions : loose).push({ ...toQ(q), id: null });
+        }
+        if (loose.length) copied.unshift({ id: null, title: "", description: "", ask: null, questions: loose });
+        const kept = copied.filter((x) => x.questions.length).map(({ from: _, ...x }) => x);
+        if (!kept.length) throw new Error("That survey has no questions.");
+        if (f.replace?.checked || !existing) state.sections = kept;
+        else state.sections.push(...kept);
+        markDirty();
+        draw();
+        toast("Questions copied. Check them, then click Save.");
+      },
+    });
+  };
+  main.querySelector(".topbar [data-latest]")?.addEventListener("click", useLatest);
+  box.addEventListener("click", (e) => { if (e.target.closest("[data-latest]")) useLatest(); });
 
   const onUnload = (e) => { if (dirty) e.preventDefault(); };
   window.addEventListener("beforeunload", onUnload);

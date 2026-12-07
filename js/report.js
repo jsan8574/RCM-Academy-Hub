@@ -1,7 +1,7 @@
 // Leadership report: one program's or project's report, opened from a private link
 // (report.html#<key>). No sign-in. The database returns only that program's data.
 import { SUPABASE_URL, SUPABASE_KEY } from "./config.js";
-import { esc, icons, PROGRAM_STATUS, PROGRAM_TYPE, STEP_TYPE } from "./ui.js";
+import { esc, icons, LIKERT, PROGRAM_STATUS, PROGRAM_TYPE, STEP_TYPE } from "./ui.js";
 import { PERIODS, hoursView, usedPrograms } from "./hours-view.js";
 
 const root = document.getElementById("root");
@@ -37,6 +37,10 @@ const DEF = {
   partial: "Learners who stayed 25–74% of the session. The trainer records a short reason for each, such as joining late or leaving early.",
   absent: "Learners who didn't join, or stayed under 25% of the session.",
   learnerTime: "The learners' time in the session added up, from the Teams reports.",
+  responses: "Learners who submitted the survey, out of the active learners it is assigned to. Answers are shown without names.",
+  rating: "The average star rating, from 1 (lowest) to 5 (highest).",
+  agree: "The share of answers that were Agree or Strongly Agree.",
+  nps: "Net Promoter Score: % who answered 9–10 minus % who answered 0–6, from −100 to +100. Above 0 is good, above 50 is excellent.",
   learners: "People enrolled in this program who are still taking part. Anyone who dropped out is listed in the table but not counted in the figures.",
   completed: "Learners who finished every required step of the learning journey. Optional steps aren't needed. The % is out of active learners (drop-outs not counted).",
   throughput: "Of everyone who was ever enrolled, including those who dropped out, the share who completed the program. It shows how many people made it all the way through.",
@@ -88,10 +92,15 @@ async function start() {
   };
   if (/^[0-9a-f]{64}$/.test(token)) {
     try {
-      // A program's report also gets its live-session attendance (update 32; skipped if not run yet)
-      const [main, sessions] = await Promise.all([call(rpc), kind ? null : call("report_session_data").catch(() => null)]);
+      // A program's report also gets its live-session attendance (update 32) and survey results
+      // (update 33); each is skipped if that update hasn't been run yet
+      const extra = (name) => (kind ? null : call(name).catch(() => null));
+      const [main, sessions, surveys, holidays] = await Promise.all([call(rpc), extra("report_session_data"), extra("report_survey_data"),
+        kind === "hours" ? call("hours_report_holidays").catch(() => null) : null]);   // update 34
       data = main;
+      if (data && Array.isArray(holidays)) data.holidays = holidays;
       if (data && Array.isArray(sessions)) data.sessions = sessions;
+      if (data && Array.isArray(surveys)) data.surveys = surveys;
     } catch { /* shown below */ }
   }
   if (!data) {
@@ -135,7 +144,7 @@ function renderHours(d) {
         <div class="legend-grid">
           <div><h3>Figures</h3><dl class="legend-list">
             <div><dt>Hours Logged</dt><dd>Time the team logged on tasks, counted on the days it was worked. Delivered live sessions are added automatically from the Teams reports.</dd></div>
-            <div><dt>Utilization</dt><dd>Hours logged ÷ (working days so far in the period × 8 h). Over 100% means more than a full day's work was logged.</dd></div>
+            <div><dt>Utilization</dt><dd>Hours logged ÷ (working days so far in the period, minus each person's own holidays, × 8 h). Over 100% means more than a full day's work was logged.</dd></div>
             <div><dt>Learners Covered</dt><dd>Learners marked present at each live session, from the Teams report or marked by a trainer.</dd></div>
           </dl></div>
           <div><h3>Task Statuses</h3><dl class="legend-list">
@@ -196,6 +205,7 @@ function render(d) {
       ${notesSection(d)}
       ${showLearners ? learnersSection(d) : ""}
       ${!project ? attendanceSection(d) : ""}
+      ${!project ? surveySection(d) : ""}
       ${!project && d.steps.length ? journeySection(d) : ""}
       ${d.tasks.length ? tasksSection(d) : ""}
       ${project && !d.tasks.length ? '<div class="empty card"><div><strong>No Tasks Yet</strong>Tasks will show here once they are added.</div></div>' : ""}
@@ -225,6 +235,9 @@ function legendSection(d, showLearners) {
         ${(d.sessions ?? []).length ? `
           <div><h3>Live Session Attendance</h3>${defs([["Present", DEF.present], ["Partial", DEF.partial], ["Absent", DEF.absent],
             ["Attendance Rate", DEF.attendRate], ["Learner Time", DEF.learnerTime]])}</div>` : ""}
+        ${(d.surveys ?? []).length ? `
+          <div><h3>Survey Results</h3>${defs([["Responses", DEF.responses], ["Average Rating", DEF.rating],
+            ["Agree", DEF.agree], ["Net Promoter Score", DEF.nps]])}</div>` : ""}
         ${d.tasks.length ? `
           <div><h3>Task Statuses</h3>${defs([...Object.entries(T_STATUS).map(([k, s]) => [k, s.text, swatch(s)]),
             ["N/A", "No longer needed. Not counted in the figures."]])}</div>` : ""}
@@ -448,6 +461,70 @@ function attendanceSection(d) {
             ${!(x.partial_people ?? []).length && !(x.absent_people ?? []).length ? '<span class="muted small">Everyone present</span>' : ""}</td>
         </tr>`).join("")}</tbody>
       </table></div>
+    </section>`;
+}
+
+// ---------------------------------------------------------------------
+// Survey Results (update 33): a summary of each built-in survey, no names
+// ---------------------------------------------------------------------
+function surveySection(d) {
+  const S = d.surveys ?? [];
+  if (!S.length) return "";
+  const bars = (labels, counts, total) => `<div class="bars-h">${labels.map((l, i) => {
+    const p = pct(counts[i], total);
+    return `<div class="bar-row"><span class="bar-name">${esc(l)}</span><div class="hbar-track"><i style="width:${p}%"></i></div><b>${counts[i]}</b><span class="muted small">${p}%</span></div>`;
+  }).join("")}</div>`;
+  const stat = (big, title, def, note) => `<div class="big-stat" tabindex="0" ${tip(title, def)}><b>${big}</b><span class="muted small">${note} ${INFO}</span></div>`;
+  const summary = (q, list) => {
+    const ans = list.map((a) => a?.[q.id]).filter((v) => v != null && v !== "" && !(Array.isArray(v) && !v.length));
+    if (!ans.length) return { n: 0, html: '<p class="muted small">No answers yet.</p>' };
+    const n = ans.length;
+    const count = (f) => ans.filter(f).length;
+    let html;
+    if (q.qtype === "rating") {
+      const avg = ans.reduce((a, v) => a + Number(v), 0) / n;
+      html = `${stat(`${avg.toFixed(1)}<small> / 5</small>`, "Average Rating", DEF.rating, `average of ${plural(n, "answer")}`)}
+        ${bars(["5 Stars", "4 Stars", "3 Stars", "2 Stars", "1 Star"], [5, 4, 3, 2, 1].map((k) => count((v) => Number(v) === k)), n)}`;
+    } else if (q.qtype === "likert") {
+      const agree = count((v) => Number(v) >= 3);
+      html = `${stat(`${pct(agree, n)}%`, "Agree", DEF.agree, "agree or strongly agree")}
+        ${bars(LIKERT.slice().reverse(), [4, 3, 2, 1, 0].map((k) => count((v) => Number(v) === k)), n)}`;
+    } else if (q.qtype === "nps") {
+      const pro = count((v) => Number(v) >= 9), det = count((v) => Number(v) <= 6);
+      const score = Math.round(((pro - det) / n) * 100);
+      html = `${stat(`${score > 0 ? "+" : ""}${score}`, "Net Promoter Score", DEF.nps, "Net Promoter Score")}
+        ${bars(["Promoters (9–10)", "Passives (7–8)", "Detractors (0–6)"], [pro, n - pro - det, det], n)}`;
+    } else if (q.qtype === "single" || q.qtype === "multi") {
+      html = bars(q.options ?? [], (q.options ?? []).map((_, i) => count((v) => (Array.isArray(v) ? v.map(Number).includes(i) : Number(v) === i))), n);
+    } else {
+      const text = ans.map((v) => String(v).trim()).filter(Boolean).reverse();
+      const li = (t) => `<li><div class="prose-text">${esc(t)}</div></li>`;
+      html = `<ul class="text-answers">${text.slice(0, 5).map(li).join("")}</ul>
+        ${text.length > 5 ? `<details class="more-answers"><summary class="text-btn">Show All ${text.length} Comments</summary><ul class="text-answers">${text.slice(5).map(li).join("")}</ul></details>` : ""}`;
+    }
+    return { n, html };
+  };
+  return `
+    <section class="report-section">
+      <h2>Survey Results</h2>
+      <p class="muted small" style="margin:-4px 0 10px">What learners said in each survey. Answers are shown without names.</p>
+      ${S.map((sv) => {
+        const list = sv.answers ?? [];
+        let lastSection = null;
+        return `
+        <div class="card survey-report">
+          <div class="card-head">
+            <h3>${esc(sv.title)}</h3>
+            <span class="muted small" tabindex="0" ${tip("Responses", DEF.responses)}>${list.length <= sv.assigned ? `${list.length} of ${sv.assigned} learners answered (${pct(list.length, sv.assigned)}%)` : plural(list.length, "response")}${sv.last_response ? ` · last ${esc(fmt(sv.last_response))}` : ""} ${INFO}</span>
+          </div>
+          ${list.length ? `<div class="survey-grid">${(sv.questions ?? []).map((q, i) => {
+            const { n, html } = summary(q, list);
+            const sec = q.section && q.section !== lastSection ? `<h4 class="survey-sec">${esc(q.section)}</h4>` : "";
+            lastSection = q.section;
+            return `${sec}<div class="survey-q"><div class="survey-q-head"><strong>${i + 1}. ${esc(q.question)}</strong><span class="muted small">${plural(n, "answer")}</span></div>${html}</div>`;
+          }).join("")}</div>` : '<p class="muted">No answers yet.</p>'}
+        </div>`;
+      }).join("")}
     </section>`;
 }
 

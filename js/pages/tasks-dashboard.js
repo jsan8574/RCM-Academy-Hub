@@ -2,14 +2,15 @@
 // Every program name, bar and number opens that program's Tasks tab.
 // What's shown is worked out in hours-view.js, which the leadership link uses too.
 import { sb } from "../supabase.js";
-import { esc, icons } from "../ui.js";
+import { esc, icons, openModal, toast } from "../ui.js";
+import { fmtDay, today } from "../task-dates.js";
 import { isOpen, isOverdue, setTaskView } from "./program-tasks.js";
 import { PERIODS, hoursView, usedPrograms } from "../hours-view.js";
 import { shareHoursReport } from "./report-link.js";
 
 const filters = { period: "month", program: "", person: "" };
 
-export async function renderTasksDashboard(main) {
+export async function renderTasksDashboard(main, { me } = {}) {
   main.innerHTML = `
     <header class="topbar">
       <div><h1>Tasks &amp; Hours</h1><p>The team's deliverables, deadlines and time across every program.</p></div>
@@ -30,6 +31,8 @@ export async function renderTasksDashboard(main) {
     sb.from("programs").select("id, title, status, start_date, task_session_date").neq("status", "archived").order("title"),
     sb.from("session_delivery").select("*, step:program_steps(id, title, program_id, session_start)"),
   ]);
+  // Each person's own holidays (update 34; empty until it's run)
+  const { data: holidays } = await sb.from("staff_holidays").select("id, person_id, holiday_date, name").order("holiday_date");
   const box = main.querySelector("#thd");
   if (error) { box.innerHTML = `<div class="empty"><div><strong>Couldn't Load Tasks</strong>${esc(error.message)}</div></div>`; return; }
   // Learners covered per session: learners marked present (completed) on each reported Live Session
@@ -43,7 +46,7 @@ export async function renderTasksDashboard(main) {
       if (!rows || rows.length < 1000) break;
     }
   }
-  const data = { tasks, time, team, programs, deliveries: (deliveries ?? []).map((x) => ({ ...x, learners: covered[x.step_id] ?? 0 })) };
+  const data = { tasks, time, team, programs, holidays: holidays ?? [], deliveries: (deliveries ?? []).map((x) => ({ ...x, learners: covered[x.step_id] ?? 0 })) };
 
   const used = usedPrograms(data);
   const progSel = main.querySelector('[data-f="program"]');
@@ -60,6 +63,7 @@ export async function renderTasksDashboard(main) {
   box.addEventListener("click", (e) => {
     const g = e.target.closest("[data-go]");
     if (g) setTaskView({ status: g.dataset.status, owner: g.dataset.owner || (filters.person || "") });
+    if (e.target.closest("[data-holidays]")) { myHolidays(); return; }
     const p = e.target.closest("[data-person]");
     if (p) { filters.person = p.dataset.person; personSel.value = filters.person; draw(); }
     const k = e.target.closest("[data-kpi]");
@@ -75,6 +79,63 @@ export async function renderTasksDashboard(main) {
       }
     }
   });
+  // My Holidays: each person enters their own (holidays differ per market). Utilization leaves them out.
+  async function reloadHolidays() {
+    const { data: rows } = await sb.from("staff_holidays").select("id, person_id, holiday_date, name").order("holiday_date");
+    data.holidays = rows ?? [];
+    draw();
+  }
+  function myHolidays() {
+    const mine = () => data.holidays.filter((h) => h.person_id === me?.id);
+    const list = () => {
+      const rows = mine();
+      return rows.length ? `<ul class="hol-list">${rows.map((h) => `<li class="${h.holiday_date < today() ? "past" : ""}">
+          <span><b>${esc(fmtDay(h.holiday_date, true))}</b> ${esc(h.name)}</span>
+          <button type="button" class="text-btn icon-only" data-del="${h.id}" title="Remove" aria-label="Remove ${esc(h.name)}">${icons.trash}</button></li>`).join("")}</ul>`
+        : '<p class="muted small" style="margin:0">No holidays added yet.</p>';
+    };
+    let add = async () => {};
+    const { form } = openModal({
+      title: "My Holidays",
+      intro: "Add the holidays you're off, for your market or the company. Those days are left out of your utilization, so you aren't measured against hours you weren't expected to work.",
+      body: `
+        <div class="form-grid hol-add">
+          <label class="field">Date <input class="input" type="date" name="holiday_date"></label>
+          <label class="field">Holiday <input class="input" name="name" maxlength="80" placeholder="e.g. Christmas Day, Diwali, Independence Day"></label>
+        </div>
+        <button type="button" class="text-btn" data-add>${icons.plus} Add Holiday</button>
+        <h3 class="hol-title">Your Holidays</h3>
+        <div data-list>${list()}</div>`,
+      submitLabel: "Done",
+      cancelLabel: "",
+      // Enter in the date or name adds the holiday; Done with both empty closes
+      onSubmit: async (f) => { if (f.holiday_date.value || f.name.value.trim()) { await add(); return false; } return true; },
+    });
+    const err = form.querySelector(".form-error");
+    const fail = (m) => { err.textContent = m; err.hidden = false; };
+    add = async () => {
+      err.hidden = true;
+      const day = form.holiday_date.value, name = form.name.value.trim();
+      if (!day || !name) return fail("Choose the date and type the holiday's name.");
+      if (mine().some((h) => h.holiday_date === day)) return fail("You already have a holiday on that date.");
+      const { error: e1 } = await sb.from("staff_holidays").insert({ holiday_date: day, name });
+      if (e1) return fail(/staff_holidays/.test(e1.message) && /exist|schema cache/i.test(e1.message) ? "Run database update 34 first." : e1.message);
+      form.holiday_date.value = ""; form.name.value = "";
+      await reloadHolidays();
+      form.querySelector("[data-list]").innerHTML = list();
+      toast("Holiday added.");
+    };
+    form.querySelector("[data-add]").addEventListener("click", () => add());
+    form.querySelector("[data-list]").addEventListener("click", async (e) => {
+      const b = e.target.closest("[data-del]");
+      if (!b) return;
+      const { error: e2 } = await sb.from("staff_holidays").delete().eq("id", b.dataset.del);
+      if (e2) return fail(e2.message);
+      await reloadHolidays();
+      form.querySelector("[data-list]").innerHTML = list();
+    });
+  }
+
   main.querySelectorAll("[data-period]").forEach((b) => b.addEventListener("click", () => {
     filters.period = b.dataset.period;
     main.querySelectorAll("[data-period]").forEach((x) => x.classList.toggle("on", x === b));

@@ -444,10 +444,11 @@ body.no-scroll { overflow: hidden; }
 .question { border: 1px solid var(--line); margin: 0; display: grid; gap: 8px; }
 .question .q-title { font-weight: 600; font-size: 15px; margin-bottom: 6px; display: flex; gap: 10px; }
 .q-no { flex: none; display: grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; background: var(--navy-800); color: #fff; font-size: 12px; }
-.choice { display: flex; gap: 10px; align-items: flex-start; padding: 10px 12px; border: 1px solid var(--line); border-radius: 9px; cursor: pointer; }
-.choice:hover { border-color: var(--primary); background: var(--primary-50); }
+/* Answer choices: plain rows (radio/checkbox + text), no boxes */
+.choice { display: flex; gap: 10px; align-items: flex-start; padding: 6px 2px; cursor: pointer; transition: color .15s; }
+.choice:hover { color: var(--primary); }
 .choice input { width: 17px; height: 17px; margin-top: 1px; accent-color: var(--primary); flex: none; }
-.choice:has(input:checked) { border-color: var(--primary); background: var(--primary-50); }
+.choice:has(input:checked) { color: var(--navy-800); }
 .result { max-width: 560px; display: grid; gap: 8px; justify-items: start; }
 .result h2 { font-size: 20px; }
 .result.good { border-top: 4px solid #5aa65a; }
@@ -749,8 +750,9 @@ body.no-scroll { overflow: hidden; }
 .review-head .pill { margin-left: auto; }
 .identity { border: 1px solid var(--line); display: grid; gap: 8px; }
 .identity .identity-title { font-weight: 600; font-size: 15px; margin-bottom: 4px; }
-.id-opt { display: flex; gap: 12px; align-items: flex-start; padding: 12px 14px; border: 1px solid var(--line); border-radius: 10px; cursor: pointer; }
-.id-opt:has(input:checked) { border-color: var(--primary); background: var(--primary-50); }
+.id-opt { display: flex; gap: 12px; align-items: flex-start; padding: 6px 2px; cursor: pointer; }
+.id-opt:hover b { color: var(--primary); }
+.id-opt:has(input:checked) b { color: var(--primary); }
 .id-opt input { width: 18px; height: 18px; margin-top: 2px; accent-color: var(--primary); }
 .id-opt span { display: grid; gap: 2px; }
 .thanks { max-width: 560px; display: grid; justify-items: center; text-align: center; gap: 8px; padding: 34px 24px; }
@@ -1062,7 +1064,7 @@ table.data td { padding: 8px 10px; }
 /* Larger panels used on single pages: same softer corners */
 .auth-card, .hero, .dash-hero, .letter, .video-card, .bubble, .quiz-bar, .save-bar, .filter-bar, .all-clear,
 .hero-stats div, .fb-q, .fb-rating, .remark.flat .remark-box, .secure-cover-card,
-.video-box, .q, .checklist, .points li, .text-answers li, .id-opt, .att-item, .desig-row { border-radius: 8px; }
+.video-box, .q, .checklist, .points li, .text-answers li, .att-item, .desig-row { border-radius: 8px; }
 .tile-icon, .begin .badge { border-radius: 8px; }
 @media (min-width: 861px) {
   main { padding: 0 22px 32px; }
@@ -1335,6 +1337,22 @@ label.field.fb-inline { flex-direction: row; align-items: center; gap: 8px; }
 .report-brand { font-size: 12px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--ink-3) !important; }
 .report-section h2 { font-size: 16px; font-weight: 700; color: var(--navy-800); margin: 22px 0 10px; }
 .report-section .table-wrap { margin-bottom: 8px; }
+.survey-report { margin-bottom: 12px; }
+.survey-report > .card-head { flex-wrap: wrap; gap: 4px 12px; }
+.survey-report > .card-head h3 { margin: 0; font-size: 15px; color: var(--navy-800); }
+.survey-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 18px 28px; }
+.survey-sec { grid-column: 1 / -1; margin: 6px 0 -6px; font-size: 12px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: var(--muted); }
+.survey-q { display: grid; gap: 8px; align-content: start; padding-top: 12px; border-top: 1px solid var(--line); }
+.survey-q-head { display: flex; justify-content: space-between; gap: 10px; align-items: baseline; }
+.survey-q-head strong { font-size: 14px; font-weight: 600; }
+.survey-q-head .muted { white-space: nowrap; }
+.survey-q .big-stat b { font-size: 28px; }
+.survey-q .big-stat b small { font-size: 14px; font-weight: 600; color: var(--muted); }
+.survey-q .bars-h { margin-top: 0; }
+.survey-q .text-answers { max-height: none; }
+.more-answers summary { list-style: none; margin-top: 6px; }
+.more-answers summary::-webkit-details-marker { display: none; }
+.more-answers[open] summary { display: none; }
 .report > .empty { margin-top: 16px; }
 @media (max-width: 700px) { .report-page .report { padding: 0 16px 32px; } .report-page .report > .topbar { margin-left: -16px; margin-right: -16px; } .report .toolbar .select { flex: 1 1 140px; } }
 @media print {
@@ -1560,6 +1578,7 @@ table.data tr.editing td { background: var(--primary-50); }
 .text-btn.icon-only svg { width: 18px; height: 18px; color: currentColor; }
 .text-btn.icon-only:hover { background: var(--neutral-bg); color: var(--primary-600); }
 .cal-nav { display: inline-flex; align-items: center; gap: 2px; }
+.fb-latest { display: flex; align-items: center; justify-content: space-between; gap: 6px 14px; flex-wrap: wrap; margin-bottom: 12px; }
 @media print { .text-btn { display: none; } }
 
 /* Live Session Attendance (shared program report) and partial reasons (Teams report) */
@@ -1572,3 +1591,16 @@ table.data tr.editing td { background: var(--primary-50); }
 .ta-why .input { flex: 1; min-width: 110px; }
 .ta-why.missing .select { border-color: var(--warn-ink); }
 .ta-why-text { font-size: 12.5px; }
+
+/* Tasks & Hours: My Holidays (update 34) */
+.thd-card-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.thd-card-head .section-title { margin-bottom: 12px; }
+.thd-card-head .text-btn { margin-top: -6px; }
+.thd-bar span small { font-weight: 500; }
+.hol-add { margin-bottom: 4px; }
+.hol-title { font-size: 14px; font-weight: 700; color: var(--navy-800); margin: 14px 0 6px; }
+.hol-list { list-style: none; margin: 0; padding: 0; display: grid; max-height: 260px; overflow: auto; }
+.hol-list li { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 6px 0; border-bottom: 1px solid var(--line); font-size: 13.5px; }
+.hol-list li:last-child { border-bottom: 0; }
+.hol-list li b { font-weight: 600; margin-right: 6px; }
+.hol-list li.past { color: var(--muted); }
