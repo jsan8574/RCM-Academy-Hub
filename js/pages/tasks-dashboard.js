@@ -2,10 +2,10 @@
 // Every program name, bar and number opens that program's Tasks tab.
 // What's shown is worked out in hours-view.js, which the leadership link uses too.
 import { sb } from "../supabase.js";
-import { esc, icons, openModal, toast, MARKETS } from "../ui.js";
-import { fmtDay, today } from "../task-dates.js";
+import { esc, icons, openModal, toast, MARKETS, LIBS, loadScript, safeName } from "../ui.js";
+import { fmtDay, today, workDays } from "../task-dates.js";
 import { isOpen, isOverdue, setTaskView } from "./program-tasks.js";
-import { PERIODS, hoursView, usedPrograms, workHoursFor } from "../hours-view.js";
+import { PERIODS, hoursView, usedPrograms, workHoursFor, periodRange } from "../hours-view.js";
 import { shareHoursReport } from "./report-link.js";
 
 const filters = { period: "month", program: "", person: "" };
@@ -16,7 +16,7 @@ export async function renderTasksDashboard(main, { me } = {}) {
       <div><h1>Tasks &amp; Hours</h1><p>The team's deliverables, deadlines and time across every program.</p></div>
       <div class="top-actions"><div class="seg seg-sm" role="group" aria-label="Period">
         ${Object.entries(PERIODS).map(([k, l]) => `<button type="button" data-period="${k}" class="${k === filters.period ? "on" : ""}">${l}</button>`).join("")}
-      </div><button type="button" class="share-link" data-share>${icons.share} Share Report</button></div>
+      </div><button type="button" class="share-link" data-export>${icons.download} Export</button><button type="button" class="share-link" data-share>${icons.share} Share Report</button></div>
     </header>
     <div class="filter-bar"><span class="filter-label">${icons.filter}Filter</span><div class="filter-chips">
       <select class="chip-select" data-f="program" aria-label="Program"><option value="">All Programs</option></select>
@@ -217,4 +217,57 @@ export async function renderTasksDashboard(main, { me } = {}) {
   main.querySelectorAll("[data-f]").forEach((el) => el.addEventListener("change", () => { filters[el.dataset.f] = el.value; draw(); }));
   draw();
   main.querySelector("[data-share]").addEventListener("click", () => shareHoursReport());
+  main.querySelector("[data-export]").addEventListener("click", async (e) => {
+    const b = e.currentTarget;
+    b.disabled = true;
+    try { await exportExcel(data, filters); toast("Excel downloaded."); }
+    catch (err) { toast(err.message, "err"); }
+    finally { b.disabled = false; }
+  });
+}
+
+// Export: every task (with its hours) and every time entry, following the Program and Person filters.
+// The period limits the Time Log and the "Hours In Period" column; tasks are listed whatever their dates.
+async function exportExcel(d, f) {
+  await loadScript(LIBS.xlsx);
+  const X = window.XLSX;
+  const prog = Object.fromEntries((d.programs ?? []).map((p) => [p.id, p]));
+  const name = Object.fromEntries((d.team ?? []).map((p) => [p.id, p.full_name]));
+  const taskById = Object.fromEntries((d.tasks ?? []).map((t) => [t.id, t]));
+  const [from, to] = periodRange(f.period);
+  const inRange = (x) => (!from || x >= from) && (!to || x <= to);
+  const day = (v) => (v ? new Date(/^\d{4}-\d{2}-\d{2}$/.test(v) ? `${v}T00:00:00` : v) : "");
+  const r2 = (n) => Math.round(n * 100) / 100;
+  const periodH = (e) => workDays(e.start_date, e.end_date, e.include_weekends).filter(inRange).length * Number(e.hours_per_day);
+  const T = (d.tasks ?? []).filter((t) => prog[t.program_id] && (!f.program || t.program_id === f.program) &&
+    (!f.person || (f.person === "none" ? !t.owner_id : t.owner_id === f.person)));
+  const E = (d.time ?? []).filter((e) => prog[e.program_id] && (!f.program || e.program_id === f.program) &&
+    (!f.person || e.person_id === f.person));
+  const timeOf = (id) => E.filter((e) => e.task_id === id);
+  const label = PERIODS[f.period];
+  const wb = X.utils.book_new();
+  const add = (sheet, rows, widths) => {
+    const ws = rows.length ? X.utils.json_to_sheet(rows, { cellDates: true }) : X.utils.aoa_to_sheet([["Nothing to show for these filters."]]);
+    ws["!cols"] = widths.map((w) => ({ wch: w }));
+    X.utils.book_append_sheet(wb, ws, sheet);
+  };
+  const byDue = (a, b) => prog[a.program_id].title.localeCompare(prog[b.program_id].title) || (a.due_date ?? "9999").localeCompare(b.due_date ?? "9999");
+  add("Tasks", [...T].sort(byDue).map((t) => ({
+    Program: prog[t.program_id].title, Task: t.title, Category: t.category ?? "", Owner: t.owner_id ? name[t.owner_id] ?? "Former Member" : "Unassigned",
+    Status: t.status, Overdue: isOverdue(t) ? "Yes" : "No", "Due Date": day(t.due_date), "Completed On": day(t.completed_at),
+    "Hours (All Time)": r2(timeOf(t.id).reduce((a, e) => a + Number(e.total_hours), 0)),
+    [`Hours (${label})`]: r2(timeOf(t.id).reduce((a, e) => a + periodH(e), 0)),
+    "Time Entries": timeOf(t.id).length, Details: t.details ?? "", "Created On": day(t.created_at),
+  })), [30, 40, 16, 22, 13, 9, 12, 13, 14, 16, 11, 50, 12]);
+  const byPerson = (a, b) => (name[a.person_id] ?? "").localeCompare(name[b.person_id] ?? "") || a.start_date.localeCompare(b.start_date);
+  add("Time Log", E.filter((e) => f.period === "all" || periodH(e) > 0).sort(byPerson).map((e) => ({
+    Person: e.person_id ? name[e.person_id] ?? "Former Member" : "", Program: prog[e.program_id].title, Task: taskById[e.task_id]?.title ?? "",
+    Category: taskById[e.task_id]?.category ?? "", From: day(e.start_date), To: day(e.end_date), "Working Days": e.working_days,
+    "Hours A Day": Number(e.hours_per_day), "Total Hours": Number(e.total_hours), [`Hours (${label})`]: r2(periodH(e)),
+    "Includes Weekends": e.include_weekends ? "Yes" : "No", Source: e.source === "teams" ? "Teams Report" : "Logged Manually",
+    Notes: e.notes ?? "", "Logged By": e.logged_by ? name[e.logged_by] ?? "" : "", "Logged On": day(e.created_at),
+  })), [22, 30, 40, 16, 12, 12, 12, 11, 11, 16, 16, 16, 40, 22, 12]);
+  const who = f.person === "none" ? "Unassigned" : f.person ? name[f.person] : "";
+  const parts = ["Tasks & Hours", label, f.program && prog[f.program]?.title, who, today()].filter(Boolean);
+  X.writeFile(wb, `${safeName(parts.join(" - "))}.xlsx`);
 }
