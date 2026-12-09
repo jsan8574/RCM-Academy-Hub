@@ -53,10 +53,12 @@ const DEF = {
 };
 const L_STATUS = {
   Completed:     { pill: "good", color: "#4a9a4e", text: "Finished every required step." },
+  "Completed Late": { pill: "good", color: "#8cbf6e", text: "The program had ended, but the learner was given extra time (Allow To Finish) and then finished every required step. Counted in Completed." },
   "In Progress": { pill: "prog", color: "#2677b8", text: "Started, not finished yet, and not close to the due date." },
   "Due Soon":    { pill: "warn", color: "#e6a532", text: "Not finished, and due within the next 7 days." },
   Overdue:       { pill: "crit", color: "#d0504a", text: "Not finished, and past the due date." },
   "Not Started": { pill: "",     color: "#b4c4d2", text: "Enrolled, but hasn't started any step yet." },
+  "Finishing Late": { pill: "warn", color: "#b9853a", text: "The program has ended, but the learner was given extra time to finish some steps, and that time hasn't run out yet." },
   "Did Not Complete": { pill: "crit", color: "#9e3a35", text: "The program has ended and the learner didn't finish every required step, for example they missed a live session and no make-up session was held. This is final." },
   "Dropped Out": { pill: "",     color: "#7d8c9a", hatch: true, text: "Left the program. Listed for reference with the reason, and not counted in the figures." },
 };
@@ -97,12 +99,14 @@ async function start() {
       // A program's report also gets its live-session attendance (update 32) and survey results
       // (update 33); each is skipped if that update hasn't been run yet
       const extra = (name) => (kind ? null : call(name).catch(() => null));
-      const [main, sessions, surveys, more] = await Promise.all([call(rpc), extra("report_session_data"), extra("report_survey_data"),
-        kind === "hours" ? call("hours_report_extras").catch(() => null) : null]);   // holidays + work hours (update 34)
+      const [main, sessions, surveys, more, late] = await Promise.all([call(rpc), extra("report_session_data"), extra("report_survey_data"),
+        kind === "hours" ? call("hours_report_extras").catch(() => null) : null,   // holidays + work hours (update 34)
+        kind === "hours" ? null : call("report_extension_data").catch(() => null)]);   // steps reopened after the program ended (update 35)
       data = main;
       if (data && more && typeof more === "object") Object.assign(data, { holidays: more.holidays ?? [], markets: more.markets ?? {}, work_hours: more.work_hours ?? [] });
       if (data && Array.isArray(sessions)) data.sessions = sessions;
       if (data && Array.isArray(surveys)) data.surveys = surveys;
+      if (data && Array.isArray(late)) data.extensions = late;
     } catch { /* shown below */ }
   }
   if (!data) {
@@ -182,6 +186,7 @@ function render(d) {
   const brand = d.brand ?? {};
   const project = p.type === "project";
   d.hours = d.options?.hours !== false;
+  setStatuses(d);   // the notice and legend need each learner's status
   document.title = `${p.title} · Report`;
   const dates = p.start_date && p.due_date
     ? `${fmt(p.start_date)} – ${fmt(p.due_date)} · ${plural(workingDays(p.start_date, p.due_date), "working day")}`
@@ -202,7 +207,7 @@ function render(d) {
           <button type="button" class="text-btn" data-print>${icons.print} Print</button>
         </div>
       </header>
-      ${isClosed(p) && showLearners ? `<div class="notice info report-closed">${icons.check}<span>This program has ended${p.due_date ? ` (${fmt(p.due_date)})` : ""}. Learners who didn't finish every required step are shown as <b>Did Not Complete</b>. This is final, not overdue.</span></div>` : ""}
+      ${isClosed(p) && showLearners ? `<div class="notice info report-closed">${icons.check}<span>This program has ended${p.due_date ? ` (${fmt(p.due_date)})` : ""}. Learners who didn't finish every required step are shown as <b>Did Not Complete</b>. This is final, not overdue.${d.learners.some((l) => l.status === "Finishing Late") ? " Learners given extra time to finish some steps are shown as <b>Finishing Late</b> until their time runs out." : ""}</span></div>` : ""}
       ${legendSection(d, showLearners)}
       ${aboutSection(d)}
       ${notesSection(d)}
@@ -232,7 +237,7 @@ function legendSection(d, showLearners) {
           <div><h3>Figures</h3>${defs([
             ["Learners", DEF.learners], ["Completed", DEF.completed], ["Throughput", DEF.throughput],
             ["Average Progress", DEF.progress], isClosed(d.program) ? ["Did Not Complete", DEF.didNotComplete] : ["Overdue", DEF.overdue], ["Average Score", DEF.score]])}</div>
-          <div><h3>Learner Statuses</h3>${defs(Object.entries(statusDefs(isClosed(d.program))).map(([k, s]) => [k, s.text, swatch(s)]))}</div>
+          <div><h3>Learner Statuses</h3>${defs(Object.entries(statusDefs(isClosed(d.program), d)).map(([k, s]) => [k, s.text, swatch(s)]))}</div>
           <div><h3>When A Step Counts As Completed</h3>${defs(STEP_DONE_RULES)}
             <p class="muted small">A trainer can also mark a step completed for a learner, for example after an offline session.</p></div>` : ""}
         ${(d.sessions ?? []).length ? `
@@ -326,7 +331,7 @@ function statusBar(counts, defs, total, noun) {
 function funnel(rows) {
   const all = rows.length;
   const started = rows.filter((l) => l.started || l.pct > 0).length;
-  const done = rows.filter((l) => l.status === "Completed").length;
+  const done = rows.filter((l) => l.status === "Completed" || l.status === "Completed Late").length;
   const dropped = rows.filter((l) => l.status === "Dropped Out").length;
   const bars = [
     ["Enrolled", all, "Everyone enrolled in the program, including anyone who later dropped out."],
@@ -352,20 +357,30 @@ const GROUPS = { department: "Department", designation: "Designation", market: "
 // A program marked Completed (or Archived) has ended: anyone who hadn't finished is final, not overdue
 const isClosed = (p) => ["completed", "archived"].includes(p.status);
 const CLOSED_STATUSES = ["Completed", "Did Not Complete", "Dropped Out"];
-const statusDefs = (closed) => Object.fromEntries(Object.entries(L_STATUS).filter(([k]) => (closed ? CLOSED_STATUSES.includes(k) : k !== "Did Not Complete")));
-function learnerStatus(l, closed) {
+const LATE_STATUSES = ["Completed Late", "Finishing Late"];   // only listed when someone has them
+const ENDED_ONLY = ["Did Not Complete", ...LATE_STATUSES];
+const statusDefs = (closed, d) => Object.fromEntries(Object.entries(L_STATUS).filter(([k]) => (closed
+  ? CLOSED_STATUSES.includes(k) || (LATE_STATUSES.includes(k) && (d?.learners ?? []).some((l) => l.status === k))
+  : !ENDED_ONLY.includes(k))));
+const isoToday = () => new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+// ext: the learner's steps reopened after the program ended (Allow To Finish, update 35)
+function learnerStatus(l, closed, ext) {
   if (l.dropped_at) return "Dropped Out";
-  if (l.pct >= 100) return "Completed";
-  if (closed) return "Did Not Complete";
+  if (l.pct >= 100) return closed && ext?.steps.some((s) => s.required && s.done) ? "Completed Late" : "Completed";
+  if (closed) return ext && ext.until >= isoToday() && ext.steps.some((s) => !s.done) ? "Finishing Late" : "Did Not Complete";
   const due = l.due ? new Date(`${l.due}T23:59:59`).getTime() : null;
   if (due && due < Date.now()) return "Overdue";
   if (due && due - Date.now() <= 7 * DAY) return "Due Soon";
   return l.started ? "In Progress" : "Not Started";
 }
 
-function learnersSection(d) {
+function setStatuses(d) {
   d.closed = isClosed(d.program);
-  d.learners.forEach((l) => { l.status = learnerStatus(l, d.closed); });
+  const extBy = Object.fromEntries((d.extensions ?? []).map((x) => [x.name, x]));
+  d.learners.forEach((l) => { l.ext = extBy[l.name] ?? null; l.status = learnerStatus(l, d.closed, l.ext); });
+}
+function learnersSection(d) {
+  setStatuses(d);
   // Live sessions each learner missed (absent, or partial), from Live Session Attendance
   for (const x of d.sessions ?? []) {
     for (const nm of x.absent_people ?? []) (d.missed ??= {})[nm] = [...(d.missed?.[nm] ?? []), x.title];
@@ -381,7 +396,7 @@ function learnersSection(d) {
       <h2>Learner Progress</h2>
       <div class="toolbar">
         <input class="input search" type="search" placeholder="Search learners" data-lf="q">
-        <select class="select" data-lf="status"><option value="">All Statuses</option>${Object.keys(statusDefs(d.closed)).map((s) => `<option>${s}</option>`).join("")}</select>
+        <select class="select" data-lf="status"><option value="">All Statuses</option>${Object.keys(statusDefs(d.closed, d)).map((s) => `<option>${s}</option>`).join("")}</select>
         ${groupSelects}
         <span class="count" data-lcount></span>
       </div>
@@ -397,6 +412,16 @@ function learnersSection(d) {
     </section>`;
 }
 
+// Allow To Finish: which steps were reopened, and until when
+function lateNote(l) {
+  if (!l.ext) return "";
+  const left = l.ext.steps.filter((s) => !s.done).map((s) => s.title);
+  if (l.status === "Finishing Late") return `<div class="muted small">Extra time until ${esc(fmt(l.ext.until))}: ${esc(left.join(", "))}</div>`;
+  if (l.status === "Completed Late") return `<div class="muted small">Finished with extra time (until ${esc(fmt(l.ext.until))})</div>`;
+  if (l.status === "Did Not Complete") return `<div class="muted small">Extra time ended ${esc(fmt(l.ext.until))}${left.length ? `; not finished: ${esc(left.join(", "))}` : ""}</div>`;
+  return "";
+}
+
 function drawLearners(d) {
   const f = filters;
   const q = (f.q ?? "").toLowerCase();
@@ -409,27 +434,28 @@ function drawLearners(d) {
   const counts = {};
   rows.forEach((l) => { counts[l.status] = (counts[l.status] ?? 0) + 1; });
   const count = (s) => counts[s] ?? 0;
+  const doneN = count("Completed") + count("Completed Late");   // late finishers count as completed
   const scores = active.map((l) => l.avg_score).filter((v) => v != null);
   const kpi = (title, def, body, cls = "") => `<div class="card kpi ${cls}" tabindex="0" ${tip(title, def)}><span class="label">${title} ${INFO}</span>${body}</div>`;
   root.querySelector("[data-lcount]").textContent = `${rows.length} of ${plural(d.learners.length, "learner")}`;
   root.querySelector("[data-lkpi]").innerHTML = `
     <div class="kpi-grid five">
-      ${kpi("Learners", DEF.learners, `<b>${n}</b><span class="muted small">${d.closed ? `${count("Completed")} completed · ${count("Did Not Complete")} did not complete` : `${count("In Progress") + count("Due Soon")} in progress · ${count("Not Started")} not started`}${count("Dropped Out") ? ` · ${count("Dropped Out")} dropped out` : ""}</span>`)}
-      ${kpi("Completed", DEF.completed, `<b>${count("Completed")} <small>${pct(count("Completed"), n)}%</small></b><span class="muted small">of active learners</span>`)}
-      ${kpi("Throughput", DEF.throughput, `<b>${pct(count("Completed"), rows.length)}%</b><span class="muted small">${count("Completed")} of ${plural(rows.length, "learner")} ever enrolled</span>`, "accent")}
+      ${kpi("Learners", DEF.learners, `<b>${n}</b><span class="muted small">${d.closed ? [`${doneN} completed`, count("Finishing Late") && `${count("Finishing Late")} finishing late`, `${count("Did Not Complete")} did not complete`].filter(Boolean).join(" · ") : `${count("In Progress") + count("Due Soon")} in progress · ${count("Not Started")} not started`}${count("Dropped Out") ? ` · ${count("Dropped Out")} dropped out` : ""}</span>`)}
+      ${kpi("Completed", DEF.completed, `<b>${doneN} <small>${pct(doneN, n)}%</small></b><span class="muted small">of active learners${count("Completed Late") ? ` · ${count("Completed Late")} late` : ""}</span>`)}
+      ${kpi("Throughput", DEF.throughput, `<b>${pct(doneN, rows.length)}%</b><span class="muted small">${doneN} of ${plural(rows.length, "learner")} ever enrolled</span>`, "accent")}
       ${kpi("Average Progress", DEF.progress, `<b>${n ? Math.round(active.reduce((a, l) => a + l.pct, 0) / n) : 0}%</b><span class="muted small">${scores.length ? `average score ${Math.round(scores.reduce((a, b) => a + b, 0) / scores.length)}%` : "no scores yet"}</span>`)}
       ${d.closed
         ? kpi("Did Not Complete", DEF.didNotComplete, `<b>${count("Did Not Complete")} <small>${pct(count("Did Not Complete"), n)}%</small></b><span class="muted small">program ended · final</span>`, count("Did Not Complete") ? "warn" : "")
         : kpi("Overdue", DEF.overdue, `<b>${count("Overdue")}</b><span class="muted small">${count("Due Soon")} due within 7 days</span>`, count("Overdue") ? "warn" : "")}
     </div>`;
-  root.querySelector("[data-lstatus]").innerHTML = statusBar(counts, statusDefs(d.closed), rows.length, "learner");
+  root.querySelector("[data-lstatus]").innerHTML = statusBar(counts, statusDefs(d.closed, d), rows.length, "learner");
   root.querySelector("[data-lfunnel]").innerHTML = funnel(rows);
   root.querySelector("[data-lrows]").innerHTML = rows.length ? rows.map((l) => `
     <tr><td class="name"><strong>${esc(l.name)}</strong><span>${esc([l.designation, l.market].filter(Boolean).join(" · "))}</span></td>
-      <td><span class="pill ${L_STATUS[l.status].pill}" ${tip(l.status, L_STATUS[l.status].text)}>${l.status}</span>${l.drop_reason ? `<div class="muted small">${esc(l.drop_reason)}</div>` : ""}${l.status === "Did Not Complete" && d.missed?.[l.name] ? `<div class="muted small">Missed: ${esc(d.missed[l.name].join(", "))}</div>` : ""}</td>
+      <td><span class="pill ${L_STATUS[l.status].pill}" ${tip(l.status, L_STATUS[l.status].text)}>${l.status}</span>${l.drop_reason ? `<div class="muted small">${esc(l.drop_reason)}</div>` : ""}${l.status === "Did Not Complete" && d.missed?.[l.name] ? `<div class="muted small">Missed: ${esc(d.missed[l.name].join(", "))}</div>` : ""}${lateNote(l)}</td>
       <td data-sort="${l.pct}">${meter(l.pct)} <span class="muted small">${l.done} of ${l.total}</span></td>
       <td>${l.avg_score == null ? "" : `${l.avg_score}%`}</td>
-      <td data-sort="${l.due ?? ""}">${fmt(l.due)}</td>
+      <td data-sort="${(l.status === "Finishing Late" ? l.ext.until : l.due) ?? ""}">${l.status === "Finishing Late" ? `${fmt(l.ext.until)} <span class="muted small">(extra time)</span>` : fmt(l.due)}</td>
       <td data-sort="${l.last_activity ?? ""}">${l.last_activity ? fmt(l.last_activity) : ""}</td></tr>`).join("")
     : '<tr><td colspan="6" class="muted">No learners match these filters.</td></tr>';
 }

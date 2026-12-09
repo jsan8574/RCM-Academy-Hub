@@ -998,19 +998,23 @@ function deleteStep(step, reload) {
 // =====================================================================
 // Learners (enrolments)
 // =====================================================================
-async function learnersTab(area, program, reload) {
-  const [{ data: enrolled, error }, { data: progress }, { data: steps }] = await Promise.all([
+async function learnersTab(area, program, reload, me) {
+  const [{ data: enrolled, error }, { data: progress }, { data: steps }, { data: extensions }] = await Promise.all([
     sb.from("enrollments")
       .select("id, learner_id, due_date_override, enrolled_at, dropped_at, drop_reason, drop_details, learner:profiles(full_name, email, is_active, department, designation, market), enrollment_exclusions(step_id), enrollment_step_dates(step_id)")
       .eq("program_id", program.id),
     sb.from("v_enrollment_progress").select("enrollment_id, percent_complete, completed_steps, required_steps, last_activity").eq("program_id", program.id),
     sb.from("program_steps").select("*").eq("program_id", program.id).order("position"),
+    // Steps reopened after the program ended (update 35; none before it's run)
+    sb.from("step_extensions").select("enrollment_id, step_id, until_date, reason").then((r) => (r.error ? { data: [] } : r), () => ({ data: [] })),
   ]);
   if (error) {
     area.innerHTML = `<div class="empty"><div><strong>Couldn't Load Learners</strong>${esc(error.message)}</div></div>`;
     return;
   }
   const prog = Object.fromEntries((progress ?? []).map((p) => [p.enrollment_id, p]));
+  const extOf = (id) => (extensions ?? []).filter((x) => x.enrollment_id === id);
+  const canReopen = program.status === "completed" && me?.role === "admin";
   // Drop-outs go to the bottom of the list
   enrolled.sort((a, b) => !!a.dropped_at - !!b.dropped_at || a.learner.full_name.localeCompare(b.learner.full_name));
   const dropped = enrolled.filter((e) => e.dropped_at).length;
@@ -1036,7 +1040,8 @@ async function learnersTab(area, program, reload) {
                 <td class="name"><strong>${esc(e.learner.department || "–")}</strong><span>${esc([e.learner.designation, e.learner.market].filter(Boolean).join(" · "))}</span></td>
                 <td><div class="meter"><i style="width:${pct}%"></i></div> ${pct}% <span class="muted">(${p?.completed_steps ?? 0}/${p?.required_steps ?? 0})</span>
                   ${e.enrollment_exclusions?.length ? `<div><span class="pill teal">Custom: ${(steps ?? []).length - e.enrollment_exclusions.length} Of ${(steps ?? []).length} Steps</span></div>` : ""}
-                  ${e.enrollment_step_dates?.length ? `<div><span class="pill warn">${icons.calendar} Own Due Date${e.enrollment_step_dates.length === 1 ? "" : "s"}: ${e.enrollment_step_dates.length} Step${e.enrollment_step_dates.length === 1 ? "" : "s"}</span></div>` : ""}</td>
+                  ${e.enrollment_step_dates?.length ? `<div><span class="pill warn">${icons.calendar} Own Due Date${e.enrollment_step_dates.length === 1 ? "" : "s"}: ${e.enrollment_step_dates.length} Step${e.enrollment_step_dates.length === 1 ? "" : "s"}</span></div>` : ""}
+                  ${finishNote(extOf(e.id))}</td>
                 <td>${due ? esc(fmtDate(due)) : '<span class="muted">–</span>'} ${e.due_date_override ? '<span class="pill warn">Extended</span>' : ""}</td>
                 <td>${p?.last_activity ? esc(fmtDate(p.last_activity)) : ""}</td>
                 <td class="actions">${actionMenu([
@@ -1044,6 +1049,7 @@ async function learnersTab(area, program, reload) {
                   { label: `${icons.route} Customize Steps & Due Dates`, attrs: `data-steps="${e.id}"` },
                   { label: `${icons.eye} View As Learner`, href: `#/preview/${e.learner_id}/${program.id}` },
                   { label: `${icons.calendar} Program Deadline`, attrs: `data-extend="${e.id}"` },
+                  canReopen && !e.dropped_at && { label: `${icons.clock} Allow To Finish`, attrs: `data-finish="${e.id}"` },
                   { divider: true },
                   { label: `${icons.flag} ${e.dropped_at ? "Undo Drop Out" : "Drop Out"}`, attrs: `data-drop="${e.id}"` },
                   { label: `${icons.trash} Remove From Program`, attrs: `data-remove="${e.id}"`, danger: true },
@@ -1060,6 +1066,8 @@ async function learnersTab(area, program, reload) {
     const cus = e.target.closest("[data-steps]");
     const sts = e.target.closest("[data-status]");
     const drp = e.target.closest("[data-drop]");
+    const fin = e.target.closest("[data-finish]");
+    if (fin) allowToFinish(enrolled.find((x) => x.id === fin.dataset.finish), steps ?? [], extOf(fin.dataset.finish), me, reload);
     if (drp) dropOut(enrolled.find((x) => x.id === drp.dataset.drop), reload);
     if (sts) stepStatus(enrolled.find((x) => x.id === sts.dataset.status), steps ?? [], reload);
     if (cus) customizeSteps(enrolled.find((x) => x.id === cus.dataset.steps), steps ?? [], reload);
@@ -1349,6 +1357,76 @@ async function enrollLearners(program, enrolled, reload) {
     count();
   });
   form.querySelector(".checklist").addEventListener("change", count);
+}
+
+// Allow To Finish (update 35): after a program is marked Completed, Admin reopens chosen steps
+// for one learner until a date. Only those steps open; they lock again after the date.
+const localDay = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+const shortDay = (v) => new Date(`${v}T00:00:00`).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
+function finishNote(exts) {
+  if (!exts.length) return "";
+  const until = exts.map((x) => x.until_date).sort().at(-1);
+  const n = exts.length;
+  return until >= localDay()
+    ? `<div><span class="pill warn">${icons.clock} Finishing Late: ${n} Step${n === 1 ? "" : "s"} Until ${esc(shortDay(until))}</span></div>`
+    : `<div><span class="pill">${icons.clock} Extra Time Ended ${esc(shortDay(until))}</span></div>`;
+}
+async function allowToFinish(enrollment, steps, exts, me, reload) {
+  const name = enrollment.learner.full_name;
+  const { data: done, error: pErr } = await sb.from("step_progress").select("step_id").eq("enrollment_id", enrollment.id).eq("status", "completed");
+  if (pErr) return toast(pErr.message, "err");
+  const finished = new Set((done ?? []).map((x) => x.step_id));
+  const removed = new Set((enrollment.enrollment_exclusions ?? []).map((x) => x.step_id));
+  const had = Object.fromEntries(exts.map((x) => [x.step_id, x]));
+  // Pending steps this learner has; live sessions can't be made up, so they aren't offered
+  const open = steps.filter((s) => !removed.has(s.id) && !finished.has(s.id) && s.step_type !== "ilt_session");
+  const missed = steps.filter((s) => !removed.has(s.id) && !finished.has(s.id) && s.step_type === "ilt_session");
+  const until = exts.map((x) => x.until_date).sort().at(-1) ?? localDay(new Date(Date.now() + 7 * 864e5));
+  const reason = exts.find((x) => x.reason)?.reason ?? "";
+  const { form } = openModal({
+    title: `Allow To Finish: ${name}`,
+    intro: `The program has ended. Tick the steps ${esc(name.split(" ")[0])} may still complete, and choose until when. Only those steps open for them; everything else stays closed. They lock again after the date.`,
+    wide: true,
+    body: open.length ? `
+      <div class="checklist">
+        ${open.map((s) => `
+          <label class="check-row">
+            <input type="checkbox" value="${s.id}" ${had[s.id] ? "checked" : ""}>
+            <span class="step-icon mini">${stepIcon(s.step_type)}</span>
+            <span><strong>${s.position}. ${esc(s.title)}</strong><span class="muted">${esc(STEP_TYPE[s.step_type].short)}${s.is_required ? "" : " · Optional"}</span></span>
+          </label>`).join("")}
+      </div>
+      <div class="form-grid" style="margin-top:12px">
+        <label class="field">Finish By <input class="input" type="date" name="until" value="${esc(until)}" min="${localDay()}" required></label>
+        <label class="field">Reason <input class="input" name="reason" maxlength="300" value="${esc(reason)}" placeholder="e.g. Medical leave during the program"></label>
+      </div>
+      ${missed.length ? `<p class="muted small" style="margin:10px 0 0">Live sessions aren't listed because they can't be made up (missed: ${esc(missed.map((s) => s.title).join(", "))}). If ${esc(name.split(" ")[0])} attended another way, use <b>Step Status</b> to mark it completed.</p>` : ""}
+      <p class="muted small" style="margin:6px 0 0">${esc(name.split(" ")[0])} gets a reminder for these steps. Reports show them as <b>Finishing Late</b>, then <b>Completed Late</b> if they finish every required step.</p>`
+      : `<div class="empty"><div><strong>Nothing To Reopen</strong>${missed.length ? `Only live sessions are left (${esc(missed.map((s) => s.title).join(", "))}), and they can't be made up. If ${esc(name.split(" ")[0])} attended another way, use <b>Step Status</b> to mark it completed.` : `${esc(name.split(" ")[0])} has no pending steps.`}</div></div>`,
+    submitLabel: open.length ? "Save" : "",
+    cancelLabel: open.length ? "Cancel" : "Close",
+    onSubmit: async (f) => {
+      const picked = [...f.querySelectorAll(".checklist input:checked")].map((c) => c.value);
+      const dropped = Object.keys(had).filter((id) => !picked.includes(id));
+      if (!picked.length && !dropped.length) throw new Error("Tick at least one step.");
+      const day = f.until.value;
+      if (picked.length && (!day || day < localDay())) throw new Error("Choose a Finish By date from today onwards.");
+      const missing = (m) => (/step_extensions/.test(m) && /exist|schema cache/i.test(m) ? "Run database update 35 first." : m);
+      if (picked.length) {
+        const rows = picked.map((step_id) => ({ enrollment_id: enrollment.id, step_id, until_date: day, reason: f.reason.value.trim() || null,
+          granted_by: me?.id ?? null, granted_at: new Date().toISOString() }));
+        const { error } = await sb.from("step_extensions").upsert(rows, { onConflict: "enrollment_id,step_id" });
+        if (error) throw new Error(missing(error.message));
+      }
+      if (dropped.length) {
+        const { error } = await sb.from("step_extensions").delete().eq("enrollment_id", enrollment.id).in("step_id", dropped);
+        if (error) throw new Error(missing(error.message));
+      }
+      toast(picked.length ? `${picked.length} step${picked.length === 1 ? "" : "s"} reopened for ${name} until ${shortDay(day)}.` : `Steps closed again for ${name}.`);
+      reload();
+    },
+  });
+  return form;
 }
 
 function extendDeadline(program, enrollment, reload) {

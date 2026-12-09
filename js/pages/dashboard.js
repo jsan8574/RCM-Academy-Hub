@@ -82,7 +82,7 @@ function watchLiveNow(box) {
 }
 
 async function loadData() {
-  const [programs, enrollments, progress, steps, stepProgress, attempts, uploads, threads, exclusions, responses, scaleQs, testEvents, deliveries, sessionRows, credited, stepTimes, standards] = await Promise.all([
+  const [programs, enrollments, progress, steps, stepProgress, attempts, uploads, threads, exclusions, responses, scaleQs, testEvents, deliveries, sessionRows, credited, stepTimes, standards, extensions] = await Promise.all([
     all((sb) => sb.from("programs").select("id, title, client, program_type, status, start_date, due_date, owner:profiles!programs_owner_id_fkey(full_name)").order("title")),
     all((sb) => sb.from("enrollments").select("id, program_id, learner_id, due_date_override, enrolled_at, dropped_at, learner:profiles(full_name, email, is_active, department, designation, market, manager)")),
     all((sb) => sb.from("v_enrollment_progress").select("*")),
@@ -100,9 +100,11 @@ async function loadData() {
     all((sb) => sb.from("step_progress").select("enrollment_id, step_id, credited_minutes").not("credited_minutes", "is", null)).catch(() => []),
     all((sb) => sb.from("step_time").select("enrollment_id, step_id, active_seconds")).catch(() => []),
     all((sb) => sb.from("program_steps").select("id, standard_minutes").not("standard_minutes", "is", null)).catch(() => []),
+    // Steps reopened for a learner after the program ended (update 35)
+    all((sb) => sb.from("step_extensions").select("enrollment_id, step_id, until_date")).catch(() => []),
   ]);
   // Projects are task lists without learners; they live on Tasks & Hours, not here
-  return { programs: programs.filter((p) => p.program_type !== "project"), enrollments, progress, steps, stepProgress, attempts, uploads, threads, exclusions, responses, scaleQs, testEvents, deliveries, sessionRows, credited, stepTimes, standards };
+  return { programs: programs.filter((p) => p.program_type !== "project"), enrollments, progress, steps, stepProgress, attempts, uploads, threads, exclusions, responses, scaleQs, testEvents, deliveries, sessionRows, credited, stepTimes, standards, extensions };
 }
 
 function periodStart(key) {
@@ -203,6 +205,11 @@ function compute(d) {
   const inView = new Set(enrollments.map((e) => e.learner_id));
   const responses = d.responses.filter((r) => stepById[r.step_id] && (!peopleFiltered() || inView.has(r.respondent_id)));
 
+  // Steps Admin reopened after a program ended (update 35): still open = date not passed and not done yet
+  const doneSteps = new Set(stepProgress.filter((p) => p.status === "completed").map((p) => `${p.enrollment_id}:${p.step_id}`));
+  const isoNow = new Date(today.getTime() - today.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+  const lateOpen = new Set((d.extensions ?? []).filter((x) => x.until_date >= isoNow && !doneSteps.has(`${x.enrollment_id}:${x.step_id}`)).map((x) => x.enrollment_id));
+
   // --- Learners (one row per enrolment) ---
   const learners = enrollments.map((e) => {
     const p = pctByEnrollment[e.id] ?? {};
@@ -213,6 +220,7 @@ function compute(d) {
     const scores = stepProgress.filter((s) => s.enrollment_id === e.id && s.score != null).map((s) => Number(s.score));
     // A program marked Completed has ended: anyone who hadn't finished is final, not overdue
     const status = pct === 100 ? "Completed"
+      : program.status === "completed" && lateOpen.has(e.id) ? "Finishing Late"
       : ["completed", "archived"].includes(program.status) ? "Did Not Complete"
       : dueMs && dueMs < today.getTime() ? "Overdue"
       : dueMs && dueMs - Date.now() <= 7 * DAY ? "Due Soon"
@@ -260,6 +268,7 @@ function compute(d) {
         notStarted: rows.filter((r) => r.status === "Not Started").length,
         overdue: rows.filter((r) => r.status === "Overdue").length,
         didNotComplete: rows.filter((r) => r.status === "Did Not Complete").length,
+        finishingLate: rows.filter((r) => r.status === "Finishing Late").length,
         avgScore: scores.length ? Math.round(scores.reduce((a, b) => a + b, 0) / scores.length) : null,
       };
     }).sort((a, b) => (a.name === NOT_SET) - (b.name === NOT_SET) || b.enrolments - a.enrolments || a.name.localeCompare(b.name));
@@ -419,8 +428,8 @@ function compute(d) {
 
   // Extra figures for the screen layout
   const count = (st) => learners.filter((l) => l.status === st).length;
-  const statusMix = ["Completed", "In Progress", "Due Soon", "Overdue", "Not Started", "Did Not Complete"].map((st) => ({ label: st, value: count(st) }))
-    .filter((x) => x.label !== "Did Not Complete" || x.value);
+  const statusMix = ["Completed", "In Progress", "Due Soon", "Overdue", "Not Started", "Finishing Late", "Did Not Complete"].map((st) => ({ label: st, value: count(st) }))
+    .filter((x) => !["Finishing Late", "Did Not Complete"].includes(x.label) || x.value);
   const pendingReviews = uploads.filter((u) => u.status === "pending").length;
   const openMessages = d.threads.filter((t) => t.status === "open" && (!t.program_id || programById[t.program_id])).length;
   const attention = learners.filter((l) => l.status === "Overdue" || l.status === "Due Soon")
@@ -638,6 +647,7 @@ const READ_ME = [
   ["Learners Completed", "Learners who finished every required step of their program."],
   ["Steps Completed", "Steps finished in the chosen period (modules, sessions attended, tests passed, surveys, approved uploads)."],
   ["Overdue / Due Soon", "Not finished and past the due date, or due within 7 days. A learner's own due date counts when they were given extra time."],
+  ["Finishing Late", "The program is marked Completed, but Admin gave the learner extra time to finish some steps (Allow To Finish), and that time hasn't run out yet."],
   ["Did Not Complete", "The program is marked Completed (it has ended) and the learner didn't finish every required step, for example they missed a live session with no make-up. Final, so not counted as overdue."],
   ["Average Assessment Score", "The average graded test score in the period. Surveys aren't included."],
   ["Average Rating / NPS", "From learner feedback surveys: stars out of 5, and how likely learners are to recommend (−100 to 100)."],
@@ -680,11 +690,11 @@ async function runExport(btn, fn) {
   try { await fn(); } catch (err) { toast(err.message, "err"); } finally { btn.disabled = false; btn.innerHTML = label; }
 }
 
-const STATUS_PILL = { Completed: "good", Overdue: "crit", "Due Soon": "warn", "In Progress": "prog", "Not Started": "", "Did Not Complete": "crit" };
+const STATUS_PILL = { Completed: "good", Overdue: "crit", "Due Soon": "warn", "In Progress": "prog", "Not Started": "", "Finishing Late": "warn", "Did Not Complete": "crit" };
 const pct = (v) => (v == null ? '<span class="muted">–</span>' : `${v}%`);
 const meter = (v) => `<div class="meter"><i style="width:${v}%"></i></div> ${v}%`;
 
-const STATUS_COLOR = { Completed: "#4fb3b8", "In Progress": "#2a7fc0", "Due Soon": "#e6a532", Overdue: "#d0504a", "Not Started": "#c9d5df", "Did Not Complete": "#7d8c9a" };
+const STATUS_COLOR = { Completed: "#4fb3b8", "In Progress": "#2a7fc0", "Due Soon": "#e6a532", Overdue: "#d0504a", "Not Started": "#c9d5df", "Finishing Late": "#b9853a", "Did Not Complete": "#7d8c9a" };
 const plural = (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`;
 
 // Five stars, filled to the average (e.g. 4.3)
@@ -837,9 +847,9 @@ function completionBars(v) {
 // Each designation as a bar split by learner status, with completion and score beside it
 function designationCard(v) {
   const rows = v.groupRows.designation;
-  const parts = [["completed", "Completed"], ["inProgress", "In Progress"], ["overdue", "Overdue"], ["notStarted", "Not Started"], ["didNotComplete", "Did Not Complete"]]
-    .filter(([k]) => k !== "didNotComplete" || rows.some((r) => r.didNotComplete));
-  const color = { completed: STATUS_COLOR.Completed, inProgress: STATUS_COLOR["In Progress"], overdue: STATUS_COLOR.Overdue, notStarted: STATUS_COLOR["Not Started"], didNotComplete: STATUS_COLOR["Did Not Complete"] };
+  const parts = [["completed", "Completed"], ["inProgress", "In Progress"], ["overdue", "Overdue"], ["notStarted", "Not Started"], ["finishingLate", "Finishing Late"], ["didNotComplete", "Did Not Complete"]]
+    .filter(([k]) => !["finishingLate", "didNotComplete"].includes(k) || rows.some((r) => r[k]));
+  const color = { completed: STATUS_COLOR.Completed, inProgress: STATUS_COLOR["In Progress"], overdue: STATUS_COLOR.Overdue, notStarted: STATUS_COLOR["Not Started"], finishingLate: STATUS_COLOR["Finishing Late"], didNotComplete: STATUS_COLOR["Did Not Complete"] };
   const most = Math.max(1, ...rows.map((r) => r.enrolments));
   return `
     <div class="card span3 desig-card">

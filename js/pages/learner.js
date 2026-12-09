@@ -142,7 +142,7 @@ async function loadEnrollments(programId = null) {
   if (!programIds.length) return [];
 
   const none = Promise.resolve({ data: [] });
-  const [{ data: steps }, { data: progress }, { data: uploads }, { data: exclusions }, { data: ownDates }] = await Promise.all([
+  const [{ data: steps }, { data: progress }, { data: uploads }, { data: exclusions }, { data: ownDates }, { data: extensions }] = await Promise.all([
     sb.from("program_steps").select("*").in("program_id", programIds).order("position"),
     enrollmentIds.length ? sb.from("step_progress").select("*").in("enrollment_id", enrollmentIds) : none,
     enrollmentIds.length
@@ -152,6 +152,8 @@ async function loadEnrollments(programId = null) {
     enrollmentIds.length ? sb.from("enrollment_exclusions").select("enrollment_id, step_id").in("enrollment_id", enrollmentIds) : none,
     // The learner's own due dates (given by Trainer), before update 27 there are none
     enrollmentIds.length ? sb.from("enrollment_step_dates").select("enrollment_id, step_id, due_at").in("enrollment_id", enrollmentIds).then((r) => (r.error ? { data: [] } : r)) : none,
+    // Steps reopened for the learner after the program ended (update 35)
+    enrollmentIds.length ? sb.from("step_extensions").select("enrollment_id, step_id, until_date").in("enrollment_id", enrollmentIds).then((r) => (r.error ? { data: [] } : r), () => ({ data: [] })) : none,
   ]);
   const stepIds = (steps ?? []).map((s) => s.id);
   // Only links for steps that are open come back (the database hides the rest)
@@ -167,8 +169,12 @@ async function loadEnrollments(programId = null) {
   return enrollments.map((e) => {
     const removed = new Set((exclusions ?? []).filter((x) => x.enrollment_id === e.id).map((x) => x.step_id));
     const myDue = Object.fromEntries((ownDates ?? []).filter((d) => d.enrollment_id === e.id).map((d) => [d.step_id, d.due_at]));
+    // A reopened step (program Completed, date not passed) is due on its Finish By date
+    const todayIso = isoToday();
+    const extra = Object.fromEntries((extensions ?? []).filter((x) => x.enrollment_id === e.id && e.program.status === "completed" && x.until_date >= todayIso)
+      .map((x) => [x.step_id, x.until_date]));
     const mySteps = (steps ?? []).filter((s) => s.program_id === e.program_id && !removed.has(s.id))
-      .map((s) => (myDue[s.id] ? { ...s, due_at: myDue[s.id] } : s));
+      .map((s) => (extra[s.id] ? { ...s, due_at: extra[s.id], close_at: null, extendedUntil: extra[s.id] } : myDue[s.id] ? { ...s, due_at: myDue[s.id] } : s));
     const progressByStep = Object.fromEntries((progress ?? []).filter((p) => p.enrollment_id === e.id).map((p) => [p.step_id, p]));
     const uploadsByStep = {};
     for (const u of (uploads ?? []).filter((u) => u.enrollment_id === e.id)) (uploadsByStep[u.step_id] ??= []).push(u);
@@ -179,10 +185,14 @@ async function loadEnrollments(programId = null) {
     view.total = required.length;
     view.pct = view.total ? Math.round((view.done / view.total) * 100) : 0;
     view.dueDate = e.due_date_override ?? e.program.due_date;
+    // Still finishing reopened steps: shown with the programs in progress, due on the last Finish By date
+    const late = view.steps.filter((s) => s.extendedUntil && s.state.key !== "done");
+    if (late.length) { view.reopened = late; view.dueDate = late.map((s) => s.extendedUntil).sort().at(-1); }
     return view;
   });
 }
 
+const isoToday = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
 const gatesPassed = (e) =>
   (!e.program.welcome_video_path || e.welcome_completed_at) &&
   (!e.program.required_reading || e.reading_ack_at);
@@ -196,7 +206,7 @@ function stepState(step, e) {
   const status = e.program.status;
   if (status === "scheduled") return { key: "locked", label: "Opens When The Program Starts" };
   if (status === "on_hold") return { key: "locked", label: "Paused: The Program Is On Hold" };
-  if (status === "completed" || status === "archived") return { key: "locked", label: "Closed: The Program Has Ended" };
+  if ((status === "completed" && !step.extendedUntil) || status === "archived") return { key: "locked", label: "Closed: The Program Has Ended" };
   if (!gatesPassed(e)) {
     return { key: "locked", label: e.program.welcome_video_path && !e.welcome_completed_at
       ? "Watch The Welcome Video First" : "Read The Required Reading First" };
@@ -243,8 +253,9 @@ async function dashboard(main) {
     return;
   }
 
-  const active = list.filter((e) => !["completed", "archived"].includes(e.program.status));
-  const finished = list.filter((e) => ["completed", "archived"].includes(e.program.status));
+  const ended = (e) => ["completed", "archived"].includes(e.program.status) && !e.reopened;
+  const active = list.filter((e) => !ended(e));
+  const finished = list.filter(ended);
 
   // Things needing attention across all programs
   const now = Date.now();
@@ -256,7 +267,7 @@ async function dashboard(main) {
       if (info && info.cls) attention.push({ e, s, info, when: new Date(s.due_at).getTime() });
       if (s.state.key === "redo") attention.push({ e, s, info: { cls: "crit", text: "Upload Returned" }, when: 0 });
     }
-    const pInfo = dueInfo(e.dueDate, e.pct === 100);
+    const pInfo = !e.reopened && dueInfo(e.dueDate, e.pct === 100);   // reopened steps already show their own date
     if (pInfo && pInfo.cls) attention.push({ e, s: null, info: pInfo, when: new Date(e.dueDate).getTime() });
   }
   attention.sort((a, b) => a.when - b.when);
@@ -303,8 +314,10 @@ async function dashboard(main) {
 }
 
 function programCard(e) {
-  const next = e.steps.find((s) => s.is_required && s.state.key !== "done");
-  const info = dueInfo(e.dueDate, e.pct === 100);
+  const next = e.reopened?.[0] ?? e.steps.find((s) => s.is_required && s.state.key !== "done");
+  // An ended program has no deadline left to chase (unless steps were reopened)
+  const ended = ["completed", "archived"].includes(e.program.status) && !e.reopened;
+  const info = dueInfo(e.dueDate, e.pct === 100 || ended);
   return `
     <a class="card program-card" href="${mode.base}/${e.program_id}">
       <div class="program-card-top">
@@ -319,6 +332,7 @@ function programCard(e) {
         ${duePill(info)}
         ${e.program.status === "on_hold" ? '<span class="pill warn">On Hold</span>' : ""}
         ${e.program.status === "scheduled" ? '<span class="pill prog">Starting Soon</span>' : ""}
+        ${e.reopened ? '<span class="pill teal">Extra Time Given</span>' : ""}
       </div>
       ${next ? `<div class="next-up">Next: <strong>${esc(next.title)}</strong> <span class="muted">· ${esc(next.state.label)}</span></div>`
         : e.total ? '<div class="next-up good">All Steps Complete 🎉</div>' : ""}
@@ -370,6 +384,7 @@ async function programPage(main, ctx, programId) {
     ${p.status === "draft" ? `<div class="notice warn" style="margin-top:10px"><span><b>This program is still a Draft</b>, so ${mode.learnerId ? esc(firstName) + " can't" : "learners can't"} see it yet. This preview shows what they'll see once you click <b>Schedule</b> or <b>Go Live</b>.</span></div>` : ""}
     ${p.status === "on_hold" ? `<div class="notice" style="margin-top:10px">This program is on hold. Steps are paused until the ${team()} resumes it.</div>` : ""}
     ${p.status === "scheduled" ? `<div class="notice info" style="margin-top:10px">This program starts ${p.start_date ? esc(fmtDate(p.start_date)) : "soon"}. Steps open once it begins.</div>` : ""}
+    ${e.reopened ? `<div class="notice info" style="margin-top:10px">This program has ended, but you've been given extra time to finish ${e.reopened.length === 1 ? `<b>${esc(e.reopened[0].title)}</b>` : `${e.reopened.length} steps`} until <b>${esc(fmtDate(e.dueDate))}</b>. You've got this!</div>` : ""}
 
     <section class="hero reveal" style="--i:1">
       <div class="aurora"><span></span><span></span><span></span></div>
@@ -969,6 +984,14 @@ async function loadForm(stepId) {
   return { step, sections: sections ?? [], questions: sorted };
 }
 
+// A step reopened for this learner after the program ended also opens past its close date (update 35)
+async function applyExtension(step, enrollment) {
+  if (!step?.close_at || !enrollment) return;
+  const { data } = await sb.from("step_extensions").select("until_date").eq("enrollment_id", enrollment.id).eq("step_id", step.id)
+    .maybeSingle().then((r) => r, () => ({ data: null }));
+  if (data?.until_date && data.until_date >= isoToday()) step.close_at = null;
+}
+
 async function myEnrollment(programId) {
   if (!mode.learnerId) return null;
   const { data } = await sb.from("enrollments").select("id").eq("program_id", programId).eq("learner_id", mode.learnerId).maybeSingle();
@@ -1114,6 +1137,7 @@ async function assessmentPage(main, ctx, programId, stepId) {
   const back = `${mode.base}/${programId}`;
   main.innerHTML = '<div class="empty" style="margin-top:24px"><div>Loading…</div></div>';
   const [{ step, sections, questions }, enrollment] = await Promise.all([loadForm(stepId), myEnrollment(programId)]);
+  await applyExtension(step, enrollment);
   if (!step || step.step_type !== "assessment" || (!enrollment && !mode.preview)) { location.hash = back; return; }
 
   const [{ data: attempts }, { data: prog }] = enrollment
@@ -1348,6 +1372,7 @@ async function surveyPage(main, ctx, programId, stepId) {
   const back = `${mode.base}/${programId}`;
   main.innerHTML = '<div class="empty" style="margin-top:24px"><div>Loading…</div></div>';
   const [{ step, sections, questions }, enrollment] = await Promise.all([loadForm(stepId), myEnrollment(programId)]);
+  await applyExtension(step, enrollment);
   if (!step || step.step_type !== "survey" || (!enrollment && !mode.preview)) { location.hash = back; return; }
   const { data: progress } = enrollment
     ? await sb.from("step_progress").select("status").eq("enrollment_id", enrollment.id).eq("step_id", stepId).maybeSingle()
