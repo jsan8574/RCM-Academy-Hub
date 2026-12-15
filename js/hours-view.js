@@ -20,6 +20,11 @@ export const usedPrograms = (d) => (d.programs ?? []).filter((p) =>
 
 const sessionDay = (x) => isoDay(new Date(x.step.session_start ?? x.actual_start ?? x.imported_at));
 
+// Time off (update 34; types from update 36). All of it is left out of utilization.
+export const TIME_OFF = { holiday: "Holiday", sick: "Sick Leave", vacation: "Vacation Leave", other: "Other Leave" };
+// What a day off is called: a holiday's own name, otherwise the type of leave
+export const offLabel = (h) => (!h.kind || h.kind === "holiday" ? h.name ?? "Holiday" : TIME_OFF[h.kind] ?? "Leave");
+
 // Work hours a day for a team member: their market's shift minus unpaid and paid breaks (update 34),
 // or the standard 8 h when their market has none set (or they have no market)
 export const workHoursFor = (setting) => Number(setting.shift_hours) - Number(setting.unpaid_break ?? 0) - Number(setting.paid_break ?? 0);
@@ -65,7 +70,7 @@ export function hoursView(d, filters, { linked = true, tip = () => "" } = {}) {
   const capTo = to && to < today() ? to : today();
   const capDays = workDays(capFrom, capTo).length || 1;
   const people = team.filter((p) => p.is_active && (!filters.person || p.id === filters.person));
-  // Each person's own holidays (update 34) on working days so far in the period are left out of their capacity
+  // Each person's own days off (holidays and leave, updates 34 and 36) on working days so far in the period are left out of their capacity
   const capSet = new Set(workDays(capFrom, capTo));
   const offDays = {};
   for (const x of d.holidays ?? []) if (capSet.has(x.holiday_date)) (offDays[x.person_id] ??= new Set()).add(x.holiday_date);
@@ -121,7 +126,7 @@ export function hoursView(d, filters, { linked = true, tip = () => "" } = {}) {
       ${kpiBox("", "", `<span class="label">Done ${esc(PERIODS[filters.period])}${info}</span><b>${doneIn.length}</b><span class="muted small">${filters.period === "all" ? "tasks finished" : `of ${dueIn.length} due in this period`}</span>`,
         tip(`Done ${PERIODS[filters.period]}`, "Tasks marked Done in this period, compared with the tasks due in it."))}
       ${kpiBox("", "", `<span class="label">Hours Logged${info}</span><b>${fmtH(totalH)}</b><span class="muted small">${people.length ? `utilization ${teamPct}% (${sameHours ? `${fmtH(util[0]?.w.hours ?? HOURS_PER_DAY)}/day` : "work hours per market"}, Mon–Fri)` : ""}</span>`,
-        tip("Hours Logged", `Time the team logged on tasks in this period, including live sessions they delivered or sat in on. Utilization = hours logged ÷ (each member's working days so far, minus their own holidays, × their market's work hours a day: shift minus breaks, or ${HOURS_PER_DAY} h if not set).`))}
+        tip("Hours Logged", `Time the team logged on tasks in this period, including live sessions they delivered or sat in on. Utilization = hours logged ÷ (each member's working days so far, minus their own days off (holidays and leave), × their market's work hours a day: shift minus breaks, or ${HOURS_PER_DAY} h if not set).`))}
     </div>
 
     <section class="card ${shownAtt.length ? "thd-attention" : ""}" style="margin-top:12px">
@@ -146,11 +151,11 @@ export function hoursView(d, filters, { linked = true, tip = () => "" } = {}) {
           : `<p class="muted" style="margin:0">No time logged in this period.${linked ? " Use Log Time on any task." : ""}</p>`}
       </section>
       <section class="card"><div class="thd-card-head"><h2 class="section-title">Team Utilization</h2>
-          ${linked ? `<span class="thd-card-actions"><button type="button" class="text-btn" data-workhours>${icons.clock} Work Hours</button><button type="button" class="text-btn" data-holidays>${icons.calendar} My Holidays</button></span>` : ""}</div>
+          ${linked ? `<span class="thd-card-actions"><button type="button" class="text-btn" data-workhours>${icons.clock} Work Hours</button><button type="button" class="text-btn" data-holidays>${icons.calendar} My Time Off</button></span>` : ""}</div>
         ${util.length ? `<div class="thd-bars">${util.map((u) => `
           <button type="button" class="thd-bar" data-person="${u.p.id}" title="${esc([`${u.w.label}: ${fmtH(u.w.hours)} a day × ${u.days} day${u.days === 1 ? "" : "s"} = ${fmtH(u.w.hours * u.days)}`,
-            u.off ? `${u.off} holiday${u.off === 1 ? "" : "s"}: ${[...offDays[u.p.id]].sort().map((x) => `${fmtDay(x)} ${(d.holidays ?? []).find((h) => h.person_id === u.p.id && h.holiday_date === x)?.name ?? ""}`.trim()).join(", ")}` : ""].filter(Boolean).join("\n"))}"><span>${esc(u.p.full_name)}${u.off ? ` <small class="muted">· ${u.off} holiday${u.off === 1 ? "" : "s"}</small>` : ""}</span><i><b class="${u.pct > 100 ? "over" : ""}" style="width:${pct(u.pct ?? 0)}"></b></i><em>${u.pct == null ? "On Holiday" : `${u.pct}%`} · ${fmtH(u.h)}</em></button>`).join("")}</div>
-          <p class="muted small" style="margin:8px 0 0">Hours logged ÷ (${capDays} working day${capDays === 1 ? "" : "s"} so far${offTotal ? ", minus each person's own holidays," : ""} × ${sameHours ? fmtH(util[0].w.hours) : "each person's work hours a day"}).${sameHours ? "" : " Point at a name for the details."}</p>`
+            u.off ? `${u.off} day${u.off === 1 ? "" : "s"} off: ${[...offDays[u.p.id]].sort().map((x) => { const h = (d.holidays ?? []).find((y) => y.person_id === u.p.id && y.holiday_date === x); return `${fmtDay(x)} ${h ? offLabel(h) : ""}`.trim(); }).join(", ")}` : ""].filter(Boolean).join("\n"))}"><span>${esc(u.p.full_name)}${u.off ? ` <small class="muted">· ${u.off} day${u.off === 1 ? "" : "s"} off</small>` : ""}</span><i><b class="${u.pct > 100 ? "over" : ""}" style="width:${pct(u.pct ?? 0)}"></b></i><em>${u.pct == null ? "Time Off" : `${u.pct}%`} · ${fmtH(u.h)}</em></button>`).join("")}</div>
+          <p class="muted small" style="margin:8px 0 0">Hours logged ÷ (${capDays} working day${capDays === 1 ? "" : "s"} so far${offTotal ? ", minus each person's own days off," : ""} × ${sameHours ? fmtH(util[0].w.hours) : "each person's work hours a day"}).${sameHours ? "" : " Point at a name for the details."}</p>`
           : '<p class="muted" style="margin:0">No team members yet.</p>'}
       </section>
     </div>

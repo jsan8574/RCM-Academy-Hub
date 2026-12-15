@@ -61,12 +61,12 @@ export async function renderFormBuilder(main, program, stepId) {
     if (q.qtype === "matching") {
       const defs = q.match_choices ?? [];
       return { id: q.id, qtype: "matching", question: q.question ?? "", description: q.description ?? "", options: [], correct: [], accepted: "",
-        pairs: (q.options ?? []).map((term, i) => ({ term, def: defs[key[i]] ?? "" })), display: q.layout?.display ?? "dropdown",
+        pairs: (q.options ?? []).map((term, i) => ({ term, def: defs[key[i]] ?? "" })), display: q.layout?.display === "list" ? "list" : "lines",
         points: Number(q.points ?? 1), required: q.required ?? true };
     }
     if (q.qtype === "crossword") {
       return { id: q.id, qtype: "crossword", question: q.question ?? "", description: q.description ?? "", options: [], correct: [], accepted: "",
-        pairs: (q.options ?? []).map((def, i) => ({ term: key[i] ?? "", def })), display: "dropdown",
+        pairs: (q.options ?? []).map((def, i) => ({ term: key[i] ?? "", def })), display: "lines",
         points: Number(q.points ?? 1), required: q.required ?? true };
     }
     return {
@@ -74,7 +74,7 @@ export async function renderFormBuilder(main, program, stepId) {
       options: q.qtype === "truefalse" ? ["True", "False"] : [...(q.options ?? [])],
       correct: q.qtype === "short" ? [] : key.map(Number),
       accepted: q.qtype === "short" ? key.join("; ") : "",
-      points: Number(q.points ?? 1), required: q.required ?? true, pairs: blankPairs(), display: "dropdown",
+      points: Number(q.points ?? 1), required: q.required ?? true, pairs: blankPairs(), display: "lines",
     };
   };
   const state = {
@@ -101,7 +101,7 @@ export async function renderFormBuilder(main, program, stepId) {
   const newQuestion = (qtype = isQuiz ? "single" : "rating") => ({
     id: null, qtype, question: qtype === "matching" ? "Match each term to its definition." : qtype === "crossword" ? "Complete the crossword." : "",
     description: "", options: QTYPE[qtype].choices ? ["", ""] : qtype === "truefalse" ? ["True", "False"] : [],
-    correct: [], accepted: "", points: PAIRED.includes(qtype) ? 3 : 1, required: true, pairs: blankPairs(), display: "dropdown",
+    correct: [], accepted: "", points: PAIRED.includes(qtype) ? 3 : 1, required: true, pairs: blankPairs(), display: "lines",
   });
 
   // ---------------- Page ----------------
@@ -212,8 +212,8 @@ export async function renderFormBuilder(main, program, stepId) {
         ${q.pairs.length < MAX_PAIRS ? '<button type="button" class="link-btn dark" data-act="add-pair">+ Add Row</button>' : ""}
         ${cross ? "" : `<label class="field fb-inline">Show As
           <select class="select" data-qf="display">
-            <option value="dropdown" ${q.display !== "lines" ? "selected" : ""}>Dropdowns</option>
-            <option value="lines" ${q.display === "lines" ? "selected" : ""}>Draw Lines</option>
+            <option value="lines" ${q.display !== "list" ? "selected" : ""}>Connect The Dots</option>
+            <option value="list" ${q.display === "list" ? "selected" : ""}>Dropdowns</option>
           </select></label>`}
       </div>
       <span class="hint">${cross ? "Spaces and dashes in answers are removed in the grid. Learners get part of the points for each word they get right." : "Learners get part of the points for each correct match. Phones always show dropdowns."}</span>
@@ -543,7 +543,7 @@ export async function renderFormBuilder(main, program, stepId) {
             const mixed = rows.map((p, i) => ({ def: p.def, i, r: Math.random() })).sort((a, b) => a.r - b.r);
             matchChoices = mixed.map((x) => x.def);
             correct = rows.map((_, i) => mixed.findIndex((x) => x.i === i));
-            layout = { display: q.display === "lines" ? "lines" : "dropdown" };
+            layout = { display: q.display === "list" ? "list" : "lines" };
           } else if (q.qtype === "crossword") {
             const rows = q.pairs.filter((p) => p.term.trim() && p.def.trim());
             options = rows.map((p) => p.def.trim());
@@ -778,7 +778,7 @@ function parseTemplate(rows, isQuiz) {
       let q = sec.questions.at(-1);
       if (!q || q.qtype !== qtype || q.pairs.length >= MAX_PAIRS) {
         q = { id: null, qtype, question: qtype === "matching" ? "Match each term to its definition." : "Complete the crossword.", description: "",
-          options: [], correct: [], accepted: "", points: 0, required: !/^(no|n|false|0)$/i.test(get(row, "Required")), pairs: [], display: "dropdown" };
+          options: [], correct: [], accepted: "", points: 0, required: !/^(no|n|false|0)$/i.test(get(row, "Required")), pairs: [], display: "lines" };
         sec.questions.push(q);
       }
       q.pairs.push({ term, def: question });
@@ -787,7 +787,7 @@ function parseTemplate(rows, isQuiz) {
     }
     const choices = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((n) => get(row, `Choice ${n}`) || get(row, `Option ${n}`)).filter(Boolean);
     const q = {
-      id: null, qtype, question, description: "", options: [], correct: [], accepted: "", pairs: [], display: "dropdown",
+      id: null, qtype, question, description: "", options: [], correct: [], accepted: "", pairs: [], display: "lines",
       points: isQuiz ? Number(get(row, "Points") || 1) : 0, required: !/^(no|n|false|0)$/i.test(get(row, "Required")),
     };
     const answer = get(row, "Correct Answer");

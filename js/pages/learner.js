@@ -976,7 +976,7 @@ async function loadForm(stepId) {
   const [{ data: step }, { data: sections }, { data: questions }] = await Promise.all([
     sb.from("program_steps").select("*").eq("id", stepId).maybeSingle(),
     sb.from("form_sections").select("*").eq("step_id", stepId).order("position"),
-    sb.from("assessment_questions").select("id, section_id, position, qtype, question, description, options, points, required").eq("step_id", stepId).order("position"),
+    sb.from("assessment_questions").select("id, section_id, position, qtype, question, description, options, points, required, match_choices, layout").eq("step_id", stepId).order("position"),
   ]);
   const sectionOrder = Object.fromEntries((sections ?? []).map((s) => [s.id, s.position]));
   const sorted = (questions ?? []).slice().sort((a, b) =>

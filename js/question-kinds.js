@@ -1,6 +1,6 @@
 // Matching and Crossword questions on the learner's test page.
-// Matching: terms (options) matched to definitions (match_choices). Shown as dropdowns, or as
-// "draw lines" on wider screens. Answer: the definition number picked for each term (or null).
+// Matching: terms (options) matched to definitions (match_choices). Shown as connect-the-dots
+// on wider screens (or dropdowns, if chosen in the builder, and always on phones). Answer: the definition number picked for each term (or null).
 // Crossword: the clues (options) and a grid (layout). Answer: the word typed for each clue.
 import { esc } from "./ui.js";
 import { gridCells } from "./crossword.js";
@@ -14,15 +14,17 @@ export function matchingBody(q, order) {
   const terms = order?.terms ?? q.options.map((_, i) => i);
   const choices = order?.choices ?? (q.match_choices ?? []).map((_, i) => i);
   const name = (ti) => `q-${q.id}-${ti}`;
-  if (q.layout?.display === "lines" && window.innerWidth >= LINES_MIN_WIDTH) {
+  // Connect the dots (the default); dropdowns only when "list" is chosen in the builder, or on phones.
+  // (Questions saved before had "dropdown" as the default, not a choice, so they connect the dots too.)
+  if (q.layout?.display !== "list" && window.innerWidth >= LINES_MIN_WIDTH) {
     return `
-      <p class="muted small" style="margin:0">Click a term, then its definition. Click a term again to undo.</p>
+      <p class="muted small" style="margin:0">Drag from a dot to its match, or click one side and then the other. Click a matched item to undo.</p>
       <div class="match-lines" data-match="${q.id}">
         <svg class="match-svg" aria-hidden="true"></svg>
         <div class="match-col">${terms.map((ti) => `
-          <button type="button" class="match-item" data-t="${ti}">${esc(q.options[ti])}</button>
+          <button type="button" class="match-item term" data-t="${ti}"><span>${esc(q.options[ti])}</span><i class="match-dot"></i></button>
           <input type="hidden" name="${name(ti)}" value="">`).join("")}</div>
-        <div class="match-col">${choices.map((ci) => `<button type="button" class="match-item" data-c="${ci}">${esc(q.match_choices[ci])}</button>`).join("")}</div>
+        <div class="match-col">${choices.map((ci) => `<button type="button" class="match-item def" data-c="${ci}"><i class="match-dot"></i><span>${esc(q.match_choices[ci])}</span></button>`).join("")}</div>
       </div>`;
   }
   return `<div class="match-drop">${terms.map((ti) => `
@@ -33,45 +35,94 @@ export function matchingBody(q, order) {
       </select></label>`).join("")}</div>`;
 }
 
-// Lines: click a term, then a definition; one definition per term
+// Each pair gets its own colour, so crossing lines are easy to follow
+const PAIR_COLORS = ["#2a7fc0", "#3f9a8c", "#c7792b", "#8a5cb8", "#c24f6e", "#5f7f2e", "#2f5d8a", "#b0891f", "#4b8bbe", "#9c4f3a"];
+
+// Connect the dots: drag from a dot (or click one side, then the other); one definition per term
 export function wireMatching(root) {
   root.querySelectorAll("[data-match]").forEach((box) => {
-    let picking = null;
+    let picking = null;   // { t } or { c }: the item clicked first
+    let drag = null;      // { from, x, y, moved }
     const svg = box.querySelector("svg");
     const input = (ti) => box.querySelector(`input[name$="-${ti}"]`);
+    const termOf = (ci) => [...box.querySelectorAll("[data-t]")].find((t) => input(t.dataset.t).value === ci);
+    const dotAt = (el, base) => { const r = el.querySelector(".match-dot").getBoundingClientRect(); return [r.left + r.width / 2 - base.left, r.top + r.height / 2 - base.top]; };
     const draw = () => {
       const base = box.getBoundingClientRect();
       svg.setAttribute("width", base.width);
       svg.setAttribute("height", base.height);
       let lines = "";
-      box.querySelectorAll("[data-t]").forEach((t) => {
+      box.querySelectorAll("[data-c]").forEach((c) => { c.classList.remove("paired", "picking"); c.style.removeProperty("--pair"); });
+      [...box.querySelectorAll("[data-t]")].forEach((t, i) => {
         const ci = input(t.dataset.t).value;
+        const color = PAIR_COLORS[i % PAIR_COLORS.length];
         t.classList.toggle("paired", ci !== "");
-        t.classList.toggle("picking", picking === t.dataset.t);
+        t.classList.toggle("picking", picking?.t === t.dataset.t);
+        t.style.setProperty("--pair", color);
         if (ci === "") return;
         const c = box.querySelector(`[data-c="${ci}"]`);
-        const a = t.getBoundingClientRect(), b = c.getBoundingClientRect();
-        lines += `<line x1="${a.right - base.left}" y1="${a.top + a.height / 2 - base.top}" x2="${b.left - base.left}" y2="${b.top + b.height / 2 - base.top}"/>`;
+        c.classList.add("paired");
+        c.style.setProperty("--pair", color);
+        const [x1, y1] = dotAt(t, base), [x2, y2] = dotAt(c, base);
+        lines += `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" style="stroke:${color}"/>`;
       });
-      const used = new Set([...box.querySelectorAll('input[type="hidden"]')].map((i) => i.value).filter((v) => v !== ""));
-      box.querySelectorAll("[data-c]").forEach((c) => c.classList.toggle("paired", used.has(c.dataset.c)));
+      if (picking?.c != null) box.querySelector(`[data-c="${picking.c}"]`)?.classList.add("picking");
+      if (drag?.moved) {
+        const [x1, y1] = dotAt(drag.from, base);
+        lines += `<line class="live" x1="${x1}" y1="${y1}" x2="${drag.x - base.left}" y2="${drag.y - base.top}"/>`;
+      }
       svg.innerHTML = lines;
     };
-    box.addEventListener("click", (e) => {
-      const t = e.target.closest("[data-t]");
-      const c = e.target.closest("[data-c]");
-      if (t) {
-        const inp = input(t.dataset.t);
-        if (inp.value !== "") { inp.value = ""; picking = null; }
-        else picking = picking === t.dataset.t ? null : t.dataset.t;
-      } else if (c && picking != null) {
-        box.querySelectorAll('input[type="hidden"]').forEach((i) => { if (i.value === c.dataset.c) i.value = ""; });
-        input(picking).value = c.dataset.c;
-        picking = null;
-      } else return;
+    const changed = () => { draw(); box.dispatchEvent(new Event("change", { bubbles: true })); };
+    const pair = (ti, ci) => {
+      box.querySelectorAll('input[type="hidden"]').forEach((i) => { if (i.value === ci) i.value = ""; });
+      input(ti).value = ci;
+      picking = null;
+      changed();
+    };
+    const unpair = (el) => {
+      const t = el.dataset.t != null ? el : termOf(el.dataset.c);
+      if (!t) return false;
+      if (input(t.dataset.t).value === "") return false;
+      input(t.dataset.t).value = "";
+      picking = null;
+      changed();
+      return true;
+    };
+    // Click: the first side, then the other side
+    const choose = (el) => {
+      const side = el.dataset.t != null ? "t" : "c", key = el.dataset[side];
+      if (picking && picking[side] == null) return side === "t" ? pair(key, picking.c) : pair(picking.t, key);
+      if (!picking && unpair(el)) return;
+      picking = picking?.[side] === key ? null : { [side]: key };
       draw();
-      box.dispatchEvent(new Event("change", { bubbles: true }));
+    };
+    box.addEventListener("pointerdown", (e) => {
+      const el = e.target.closest("[data-t], [data-c]");
+      if (!el || e.button !== 0) return;
+      drag = { from: el, x: e.clientX, y: e.clientY, sx: e.clientX, sy: e.clientY, moved: false };
+      box.setPointerCapture?.(e.pointerId);
     });
+    box.addEventListener("pointermove", (e) => {
+      if (!drag) return;
+      drag.x = e.clientX; drag.y = e.clientY;
+      if (!drag.moved && Math.hypot(drag.x - drag.sx, drag.y - drag.sy) > 6) { drag.moved = true; picking = null; }
+      if (drag.moved) { e.preventDefault(); draw(); }
+    });
+    box.addEventListener("pointerup", (e) => {
+      if (!drag) return;
+      const { from, moved } = drag;
+      drag = null;
+      if (!moved) { choose(from); return; }
+      const over = document.elementFromPoint(e.clientX, e.clientY)?.closest("[data-t], [data-c]");
+      const fromT = from.dataset.t != null;
+      if (over && box.contains(over) && (over.dataset.t != null) !== fromT) {
+        fromT ? pair(from.dataset.t, over.dataset.c) : pair(over.dataset.t, from.dataset.c);
+      } else draw();
+    });
+    box.addEventListener("pointercancel", () => { drag = null; draw(); });
+    // Keyboard: Enter / Space on an item works like a click
+    box.addEventListener("click", (e) => { if (e.detail === 0) { const el = e.target.closest("[data-t], [data-c]"); if (el) choose(el); } });
     box.addEventListener("refresh", draw);
     new ResizeObserver(draw).observe(box);
     draw();

@@ -1269,14 +1269,24 @@ label.field.fb-inline { flex-direction: row; align-items: center; gap: 8px; }
 .match-drop { display: grid; gap: 8px; }
 .match-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr); gap: 10px; align-items: center; font-weight: 600; }
 .match-row .select { font-weight: 400; }
-.match-lines { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr); column-gap: 90px; margin-top: 6px; }
-.match-svg { position: absolute; inset: 0; pointer-events: none; overflow: visible; }
-.match-svg line { stroke: var(--primary); stroke-width: 2; stroke-linecap: round; }
-.match-col { display: grid; gap: 8px; align-content: start; }
-.match-item { text-align: left; border: 1px solid var(--line-strong); background: var(--surface); border-radius: 9px; padding: 9px 12px; cursor: pointer; font: inherit; line-height: 1.35; }
-.match-item:hover { border-color: var(--primary); }
-.match-item.picking { border-color: var(--primary); box-shadow: 0 0 0 3px rgba(38, 117, 163, .18); }
-.match-item.paired { background: var(--primary-50); border-color: #b9d4ea; }
+.match-lines { position: relative; display: grid; grid-template-columns: minmax(0, .8fr) minmax(0, 1.6fr); column-gap: 96px; margin-top: 8px; user-select: none; }
+.match-svg { position: absolute; inset: 0; pointer-events: none; overflow: visible; z-index: 1; }
+.match-svg line { stroke: var(--primary); stroke-width: 2.5; stroke-linecap: round; }
+.match-svg line.live { stroke: var(--ink-3); stroke-dasharray: 5 5; }
+.match-col { display: grid; gap: 10px; align-content: center; }
+.match-item { --pair: var(--primary); position: relative; display: flex; align-items: center; gap: 10px; text-align: left; border: 1px solid var(--line-strong);
+  background: var(--surface); border-radius: 10px; padding: 10px 14px; cursor: pointer; font: inherit; line-height: 1.4; color: var(--ink); touch-action: none; transition: border-color .15s, box-shadow .15s, background .15s; }
+.match-item.term { font-weight: 600; justify-content: space-between; }
+.match-item:hover { border-color: var(--pair); }
+.match-item.picking { border-color: var(--pair); box-shadow: 0 0 0 3px color-mix(in srgb, var(--pair) 20%, transparent); }
+.match-item.paired { border-color: color-mix(in srgb, var(--pair) 55%, white); background: color-mix(in srgb, var(--pair) 7%, white); }
+/* The dots sit on the inner edges, where the lines join */
+.match-dot { position: absolute; top: 50%; width: 14px; height: 14px; margin-top: -7px; border-radius: 50%; background: var(--surface);
+  border: 2px solid var(--line-strong); z-index: 2; transition: background .15s, border-color .15s, transform .15s; }
+.match-item.term .match-dot { right: -8px; }
+.match-item.def .match-dot { left: -8px; }
+.match-item:hover .match-dot, .match-item.picking .match-dot { border-color: var(--pair); transform: scale(1.15); }
+.match-item.paired .match-dot { background: var(--pair); border-color: var(--pair); }
 @media (max-width: 700px) { .match-row { grid-template-columns: 1fr; gap: 4px; } }
 
 /* Crossword questions */

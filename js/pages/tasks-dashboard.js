@@ -5,7 +5,7 @@ import { sb } from "../supabase.js";
 import { esc, icons, openModal, toast, MARKETS, LIBS, loadScript, safeName } from "../ui.js";
 import { fmtDay, today, workDays } from "../task-dates.js";
 import { isOpen, isOverdue, setTaskView } from "./program-tasks.js";
-import { PERIODS, hoursView, usedPrograms, workHoursFor, periodRange } from "../hours-view.js";
+import { PERIODS, hoursView, usedPrograms, workHoursFor, periodRange, TIME_OFF } from "../hours-view.js";
 import { shareHoursReport } from "./report-link.js";
 
 const filters = { period: "month", program: "", person: "" };
@@ -33,7 +33,7 @@ export async function renderTasksDashboard(main, { me } = {}) {
   ]);
   // Each person's own holidays, and work hours per market (update 34; empty until it's run)
   const [{ data: holidays }, { data: workRows }] = await Promise.all([
-    sb.from("staff_holidays").select("id, person_id, holiday_date, name").order("holiday_date"),
+    sb.from("staff_holidays").select("*").order("holiday_date"),
     sb.from("market_work_hours").select("market, shift_hours, unpaid_break, paid_break").order("market"),
   ]);
   const box = main.querySelector("#thd");
@@ -83,51 +83,79 @@ export async function renderTasksDashboard(main, { me } = {}) {
       }
     }
   });
-  // My Holidays: each person enters their own (holidays differ per market). Utilization leaves them out.
+  // My Time Off: each person enters their own holidays (they differ per market) and leave. Utilization leaves them out.
   async function reloadHolidays() {
-    const { data: rows } = await sb.from("staff_holidays").select("id, person_id, holiday_date, name").order("holiday_date");
+    const { data: rows } = await sb.from("staff_holidays").select("*").order("holiday_date");
     data.holidays = rows ?? [];
     draw();
   }
   function myHolidays() {
     const mine = () => data.holidays.filter((h) => h.person_id === me?.id);
+    const KIND_PILL = { holiday: "teal", sick: "warn", vacation: "prog", other: "" };
     const list = () => {
       const rows = mine();
-      return rows.length ? `<ul class="hol-list">${rows.map((h) => `<li class="${h.holiday_date < today() ? "past" : ""}">
-          <span><b>${esc(fmtDay(h.holiday_date, true))}</b> ${esc(h.name)}</span>
-          <button type="button" class="text-btn icon-only" data-del="${h.id}" title="Remove" aria-label="Remove ${esc(h.name)}">${icons.trash}</button></li>`).join("")}</ul>`
-        : '<p class="muted small" style="margin:0">No holidays added yet.</p>';
+      return rows.length ? `<ul class="hol-list">${rows.map((h) => {
+        const kind = h.kind ?? "holiday";
+        const note = kind === "holiday" || h.name === TIME_OFF[kind] ? (kind === "holiday" ? h.name : "") : h.name;
+        return `<li class="${h.holiday_date < today() ? "past" : ""}">
+          <span><b>${esc(fmtDay(h.holiday_date, true))}</b> <span class="pill ${KIND_PILL[kind]}">${TIME_OFF[kind]}</span> ${esc(note ?? "")}</span>
+          <button type="button" class="text-btn icon-only" data-del="${h.id}" title="Remove" aria-label="Remove ${esc(fmtDay(h.holiday_date, true))}">${icons.trash}</button></li>`;
+      }).join("")}</ul>`
+        : '<p class="muted small" style="margin:0">Nothing added yet.</p>';
     };
     let add = async () => {};
     const { form } = openModal({
-      title: "My Holidays",
-      intro: "Add the holidays you're off, for your market or the company. Those days are left out of your utilization, so you aren't measured against hours you weren't expected to work.",
+      title: "My Time Off",
+      intro: "Add the days you're off: holidays for your market or the company, sick leave, vacation or other leave. These days are left out of your utilization, so you aren't measured against hours you weren't expected to work.",
       body: `
         <div class="form-grid hol-add">
-          <label class="field">Date <input class="input" type="date" name="holiday_date"></label>
-          <label class="field">Holiday <input class="input" name="name" maxlength="80" placeholder="e.g. Christmas Day, Diwali, Independence Day"></label>
+          <label class="field">Type <select class="select" name="kind">${Object.entries(TIME_OFF).map(([k, l]) => `<option value="${k}">${l}</option>`).join("")}</select></label>
+          <label class="field" data-note>Holiday <input class="input" name="name" maxlength="80" placeholder="e.g. Christmas Day, Diwali, Independence Day"></label>
+          <label class="field">From <input class="input" type="date" name="holiday_date"></label>
+          <label class="field"><span>To <span class="muted" style="font-weight:400">(for more than one day)</span></span> <input class="input" type="date" name="to_date"></label>
         </div>
-        <button type="button" class="text-btn" data-add>${icons.plus} Add Holiday</button>
-        <h3 class="hol-title">Your Holidays</h3>
+        <button type="button" class="text-btn" data-add>${icons.plus} Add Time Off</button>
+        <h3 class="hol-title">Your Time Off</h3>
         <div data-list>${list()}</div>`,
       submitLabel: "Done",
       cancelLabel: "",
-      // Enter in the date or name adds the holiday; Done with both empty closes
+      // Enter adds the day(s); Done with nothing typed closes
       onSubmit: async (f) => { if (f.holiday_date.value || f.name.value.trim()) { await add(); return false; } return true; },
     });
     const err = form.querySelector(".form-error");
     const fail = (m) => { err.textContent = m; err.hidden = false; };
+    // A holiday needs its name; for leave, a note is optional
+    const noteLabel = form.querySelector("[data-note]");
+    form.kind.addEventListener("change", () => {
+      const holiday = form.kind.value === "holiday";
+      noteLabel.firstChild.textContent = holiday ? "Holiday " : "Note ";
+      form.name.placeholder = holiday ? "e.g. Christmas Day, Diwali, Independence Day" : "Optional, e.g. Flu";
+    });
     add = async () => {
       err.hidden = true;
-      const day = form.holiday_date.value, name = form.name.value.trim();
-      if (!day || !name) return fail("Choose the date and type the holiday's name.");
-      if (mine().some((h) => h.holiday_date === day)) return fail("You already have a holiday on that date.");
-      const { error: e1 } = await sb.from("staff_holidays").insert({ holiday_date: day, name });
-      if (e1) return fail(/staff_holidays/.test(e1.message) && /exist|schema cache/i.test(e1.message) ? "Run database update 34 first." : e1.message);
-      form.holiday_date.value = ""; form.name.value = "";
+      const kind = form.kind.value, from = form.holiday_date.value, to = form.to_date.value || from, note = form.name.value.trim();
+      if (!from) return fail("Choose the date (or the first day).");
+      if (to < from) return fail("The To date is before the From date.");
+      if (kind === "holiday" && !note) return fail("Type the holiday's name.");
+      // A range covers its working days (Mon–Fri); weekends aren't counted anyway
+      const days = from === to ? [from] : workDays(from, to);
+      if (!days.length) return fail("Those dates are a weekend. Choose working days.");
+      if (days.length > 31) return fail("Add up to 31 working days at a time.");
+      const taken = new Set(mine().map((h) => h.holiday_date));
+      const fresh = days.filter((x) => !taken.has(x));
+      if (!fresh.length) return fail(days.length === 1 ? "You already have time off on that date." : "You already have time off on all of those dates.");
+      const rows = fresh.map((holiday_date) => ({ holiday_date, name: note || TIME_OFF[kind], ...(kind === "holiday" ? {} : { kind }) }));
+      const { error: e1 } = await sb.from("staff_holidays").insert(rows);
+      if (e1) {
+        const missing = /exist|schema cache/i.test(e1.message);
+        return fail(missing && /'kind'|"kind"|\bkind\b/.test(e1.message) ? "Run database update 36 first to add leave."
+          : missing && /staff_holidays/.test(e1.message) ? "Run database update 34 first." : e1.message);
+      }
+      form.holiday_date.value = ""; form.to_date.value = ""; form.name.value = "";
       await reloadHolidays();
       form.querySelector("[data-list]").innerHTML = list();
-      toast("Holiday added.");
+      const skipped = days.length - fresh.length;
+      toast(`${fresh.length} day${fresh.length === 1 ? "" : "s"} added.${skipped ? ` ${skipped} already entered.` : ""}`);
     };
     form.querySelector("[data-add]").addEventListener("click", () => add());
     form.querySelector("[data-list]").addEventListener("click", async (e) => {
