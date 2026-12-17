@@ -1672,3 +1672,16 @@ table.data tr.editing td { background: var(--primary-50); }
 .who-chip { display: inline-flex; align-items: baseline; gap: 4px; margin: 0 10px 0 4px; }
 @media (max-width: 900px) { .assess-figs { grid-template-columns: repeat(4, minmax(0, 1fr)); } .assess-figs > div:nth-child(5) { border-left: 0; } .assess-figs > div:nth-child(n+5) { border-top: 1px solid var(--line); } .assess-figs > div:last-child { grid-column: span 2; } }
 @media print { .assess-report { break-inside: avoid; } }
+
+/* Edit Step: several recording links (Teams can make more than one) */
+.rec-links { display: grid; gap: 8px; }
+.rec-row { display: grid; grid-template-columns: 54px minmax(0, 1fr) auto; gap: 8px; align-items: center; }
+.rec-row.single { grid-template-columns: minmax(0, 1fr) auto; }
+.rec-row.single .rec-part { display: none; }
+.rec-part { font-size: 12px; font-weight: 600; letter-spacing: .03em; text-transform: uppercase; color: var(--muted); }
+.rec-remove { padding: 6px; color: var(--ink-3); }
+.rec-remove:hover { color: var(--crit); }
+.rec-add { justify-self: start; margin-top: 2px; }
+.btn.rec-seen::after { content: "✓"; margin-left: 2px; font-weight: 700; color: var(--good, #2f6e31); }
+.btn.primary.rec-seen::after { color: inherit; opacity: .85; }
+div.field { display: flex; flex-direction: column; gap: 5px; font-size: 12px; font-weight: 600; color: var(--ink-2); }

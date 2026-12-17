@@ -2,7 +2,7 @@
 import { sb } from "../supabase.js";
 import { brand, team,
   esc, toast, openModal, actionMenu, icons, stepIcon, statusPill, fmtDate, fmtDateTime, toLocalInput, fromLocalInput,
-  PROGRAM_TYPE, TRAINING_TYPE, isProject, PROGRAM_STATUS, STEP_TYPE, LIBS, loadScript, downloadBlob, safeName, learningMinutes, ROLE_LABEL, trackSaved,
+  PROGRAM_TYPE, TRAINING_TYPE, isProject, PROGRAM_STATUS, STEP_TYPE, LIBS, loadScript, downloadBlob, safeName, learningMinutes, ROLE_LABEL, trackSaved, recordingLinks,
 } from "../ui.js";
 import { loadWindowHosts, canTrack } from "../module-window.js";
 import { renderFormBuilder } from "./form-builder.js";
@@ -755,7 +755,7 @@ function stepCard(s, i, total) {
     s.step_type === "upload" && (s.max_files ?? 1) > 1 && `<span class="pill">Up To ${s.max_files} Files</span>`,
     s.step_type === "upload" && '<span class="pill teal">Checked By Trainer</span>',
     s.step_type === "resource" ? '<span class="pill">Extra (Not Counted)</span>' : !s.is_required && '<span class="pill">Optional</span>',
-    s.step_type === "ilt_session" && s.recording_url && `<span class="pill teal">${icons.play} Recording Added</span>`,
+    s.step_type === "ilt_session" && s.recording_url && `<span class="pill teal">${icons.play} ${recordingLinks(s).length > 1 ? `${recordingLinks(s).length} Recordings Added` : "Recording Added"}</span>`,
     s.delivery?.status === "needs_confirmation" && `<span class="pill warn" title="Open Attendance → View Teams Report to confirm">${icons.flag} Session Length Needs Confirmation</span>`,
     s.delivery && s.delivery.status !== "needs_confirmation" && `<span class="pill ${s.delivery.status === "matched" ? "good" : "teal"}">Delivered ${fmtMin(s.delivery.actual_minutes)}${s.delivery.status === "matched" ? "" : ` · ${esc(diffText(s.delivery.actual_minutes, s.delivery.scheduled_minutes))}${s.delivery.reason ? ` · ${esc(s.delivery.reason)}` : ""}`}</span>`,
   ].filter(Boolean);
@@ -819,10 +819,12 @@ function editStep(program, step, steps, reload) {
         <label class="field">Session Starts <input class="input" type="datetime-local" name="session_start" value="${toLocalInput(s.session_start)}"></label>
         <label class="field">Session Ends <input class="input" type="datetime-local" name="session_end" value="${toLocalInput(s.session_end)}"></label>
       </div>
-      <label class="field" data-for="ilt_session">Recording Link <span class="hint">(Optional)</span>
-        <input class="input" name="recording_url" type="url" value="${esc(s.recording_url ?? "")}" placeholder="https://">
-        <span class="hint">Add it once the session is done (e.g. Stream or SharePoint). Learners who missed the session, or joined only part of it, can watch the recording and confirm it, and the session then counts toward their completion.</span>
-      </label>
+      <div class="field" data-for="ilt_session">
+        <span>Recording Links <span class="hint">(Optional)</span></span>
+        <div class="rec-links" data-rec-links>${(recordingLinks(s).length ? recordingLinks(s) : [""]).map(recRow).join("")}</div>
+        <button type="button" class="text-btn rec-add" data-rec-add>${icons.plus} Add Another Recording</button>
+        <span class="hint">Add them once the session is done (e.g. Stream or SharePoint). If Teams made more than one recording, add each one in order. Learners who missed the session, or joined only part of it, can watch the recording and confirm it, and the session then counts toward their completion.</span>
+      </div>
       <div class="two">
         <label class="field">Available From
           <input class="input" type="datetime-local" name="unlock_at" value="${toLocalInput(s.unlock_at)}">
@@ -878,8 +880,10 @@ function editStep(program, step, steps, reload) {
       };
       if (row.standard_minutes && row.standard_minutes > 6000) throw new Error("The standard duration can be up to 6000 minutes.");
       // Recording (update 37): sent only when there is one, so saving works before the update is run
-      const recording = type === "ilt_session" ? f.recording_url.value.trim() : "";
-      if (recording && !/^https?:\/\//i.test(recording)) throw new Error("The recording link should start with https://");
+      const recLinks = type === "ilt_session" ? [...f.querySelectorAll("[data-rec-url]")].map((x) => x.value.trim()).filter(Boolean) : [];
+      if (recLinks.some((u) => !/^https?:\/\/\S+$/i.test(u))) throw new Error("Each recording link should start with https://");
+      const recording = recLinks.join("\n");
+      if (recording.length > 2000) throw new Error("These recording links are too long to save together. Try shorter share links.");
       if (recording || step?.recording_url) row.recording_url = recording || null;
 
       let stepId = step?.id;
@@ -919,7 +923,32 @@ function editStep(program, step, steps, reload) {
   };
   form.step_type.addEventListener("change", sync);
   sync();
+
+  // Recording links: add or remove a row; parts are numbered in order
+  const recBox = form.querySelector("[data-rec-links]");
+  const renumber = () => recBox.querySelectorAll(".rec-row").forEach((row, i, all) => {
+    row.querySelector(".rec-part").textContent = all.length > 1 ? `Part ${i + 1}` : "";
+    row.classList.toggle("single", all.length === 1);
+  });
+  form.querySelector("[data-rec-add]").addEventListener("click", () => {
+    recBox.insertAdjacentHTML("beforeend", recRow(""));
+    renumber();
+    recBox.lastElementChild.querySelector("input").focus();
+  });
+  recBox.addEventListener("click", (ev) => {
+    const btn = ev.target.closest("[data-rec-remove]");
+    if (!btn) return;
+    const rows = recBox.querySelectorAll(".rec-row");
+    if (rows.length === 1) rows[0].querySelector("input").value = "";
+    else btn.closest(".rec-row").remove();
+    renumber();
+    recBox.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  renumber();
 }
+const recRow = (url) => `<div class="rec-row"><span class="rec-part"></span>
+  <input class="input" data-rec-url type="url" value="${esc(url)}" placeholder="https://" aria-label="Recording link">
+  <button type="button" class="text-btn rec-remove" data-rec-remove title="Remove this link" aria-label="Remove this link">${icons.x}</button></div>`;
 
 // Live sessions are completed when Trainer records who attended
 async function markAttendance(program, step, reload) {

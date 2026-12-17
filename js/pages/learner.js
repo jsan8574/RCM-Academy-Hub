@@ -8,7 +8,7 @@
 //   #/preview/new/<program>/...          as a new learner (welcome steps treated as done)
 //   #/preview/<learner id>/<program>/... as an enrolled learner, with their real progress
 import { sb } from "../supabase.js";
-import { brand, team, esc, toast, openModal, icons, stepIcon, fmtDate, fmtDateTime, PROGRAM_TYPE, STEP_TYPE, LIKERT } from "../ui.js";
+import { recordingLinks, brand, team, esc, toast, openModal, icons, stepIcon, fmtDate, fmtDateTime, PROGRAM_TYPE, STEP_TYPE, LIKERT } from "../ui.js";
 import { newMessage } from "./messages.js";
 import { startSecureTest, enterFullScreen, secureRulesHtml, MAX_EXITS } from "../secure-test.js";
 import { matchingBody, wireMatching, readMatching, fillMatching, crosswordBody, wireCrossword, readCrossword, fillCrossword } from "../question-kinds.js";
@@ -205,7 +205,14 @@ const gatesPassed = (e) =>
 // can watch the recording and confirm it (update 37)
 const sessionOver = (s) => !s.session_start || new Date(s.session_end ?? s.session_start) < new Date();
 const catchUp = (s) => s.step_type === "ilt_session" && !!s.recording_url && sessionOver(s);
-const recOpened = (id) => { try { return !!localStorage.getItem(`rec-opened:${id}`); } catch { return false; } };
+const partsWord = (n) => (n === 2 ? "both parts" : `all ${n} parts`);
+const recKey = (id, i) => `rec-opened:${id}${i ? `:${i}` : ""}`;
+const recOpened = (id, i = 0) => { try { return !!localStorage.getItem(recKey(id, i)); } catch { return false; } };
+// Watch buttons: one per recording ("Part 1", "Part 2" when Teams made several)
+const recButtons = (s, label, cls = "") => {
+  const links = recordingLinks(s);
+  return links.map((u, i) => `<a class="btn ${cls}${links.length > 1 && recOpened(s.id, i) ? " rec-seen" : ""}" href="${esc(u)}" target="_blank" rel="noopener" data-act="watch-rec" data-step="${s.id}" data-part="${i}">${icons.play} ${links.length > 1 ? `Watch Part ${i + 1}` : label}</a>`).join("");
+};
 
 function stepState(step, e) {
   const p = e.progressByStep[step.id];
@@ -561,9 +568,10 @@ async function programPage(main, ctx, programId) {
     if (["join", "open-doc", "watch-rec"].includes(btn.dataset.act) && mode.preview) return;
     // Opening the recording unlocks "I've Watched It"
     if (btn.dataset.act === "watch-rec") {
-      try { localStorage.setItem(`rec-opened:${step.id}`, new Date().toISOString()); } catch {}
+      try { localStorage.setItem(recKey(step.id, Number(btn.dataset.part) || 0), new Date().toISOString()); } catch {}
+      if (recordingLinks(step).length > 1) btn.classList.add("rec-seen");
       const done = btn.closest(".step").querySelector('[data-act="watched-rec"]');
-      if (done) { done.disabled = false; done.removeAttribute("title"); }
+      if (done && recordingLinks(step).every((_, i) => recOpened(step.id, i))) { done.disabled = false; done.removeAttribute("title"); }
     }
     if (btn.dataset.act === "watched-rec") confirmRecording(step, reload);
     if (btn.dataset.act === "survey-done") surveyDone(step, reload);
@@ -598,7 +606,7 @@ function confirmRecording(step, reload) {
   openModal({
     title: "Confirm You've Watched It",
     intro: esc(step.title),
-    body: `<label class="check"><input type="checkbox" name="ok"> I watched the recording of this session from start to finish.</label>`,
+    body: `<label class="check"><input type="checkbox" name="ok"> ${recordingLinks(step).length > 1 ? `I watched ${partsWord(recordingLinks(step).length)} of the recording of this session from start to finish.` : "I watched the recording of this session from start to finish."}</label>`,
     submitLabel: "Confirm",
     onSubmit: async (f) => {
       if (!f.ok.checked) throw new Error("Tick the box to confirm.");
@@ -628,7 +636,7 @@ function learnerStep(s, i, e) {
 
   let action = "";
   if (st.key === "done" && s.step_type === "assessment") action = `<a class="btn" href="${base}/assessment/${s.id}">View Results</a>`;
-  if (st.key === "done" && s.step_type === "ilt_session" && s.recording_url) action = `<a class="btn" href="${esc(s.recording_url)}" target="_blank" rel="noopener" data-act="watch-rec" data-step="${s.id}">${icons.play} ${p?.recording_confirmed_at ? "Watch Again" : "Watch Recording"}</a>`;
+  if (st.key === "done" && s.step_type === "ilt_session" && s.recording_url) action = recButtons(s, p?.recording_confirmed_at ? "Watch Again" : "Watch Recording");
   if (open || (st.key === "done" && ["module", "resource"].includes(s.step_type))) {
     if (s.step_type === "module") {
       action = url ? `<a class="btn ${st.key === "done" ? "" : "primary"}" href="${base}/module/${s.id}">${st.key === "done" ? "Review Module" : p?.status === "in_progress" ? "Continue Module" : "Start Module"}</a>`
@@ -637,9 +645,10 @@ function learnerStep(s, i, e) {
   }
   if (open) {
     if (s.step_type === "ilt_session" && catchUp(s)) {
-      const opened = recOpened(s.id);
-      action = `<a class="btn primary" href="${esc(s.recording_url)}" target="_blank" rel="noopener" data-act="watch-rec" data-step="${s.id}">${icons.play} Watch Recording</a>
-        <button class="btn" data-act="watched-rec" data-step="${s.id}" ${opened ? "" : 'disabled title="Open the recording first"'}>${icons.check} I've Watched It</button>`;
+      const parts = recordingLinks(s).length;
+      const opened = recordingLinks(s).every((_, i) => recOpened(s.id, i));
+      action = `${recButtons(s, "Watch Recording", "primary")}
+        <button class="btn" data-act="watched-rec" data-step="${s.id}" ${opened ? "" : `disabled title="${parts > 1 ? "Open every part first" : "Open the recording first"}"`}>${icons.check} I've Watched It</button>`;
     } else if (s.step_type === "ilt_session") {
       action = url ? `<a class="btn primary" href="${esc(url)}" target="_blank" rel="noopener" data-act="join" data-step="${s.id}">Join On Teams</a>` : "";
     }
@@ -671,7 +680,7 @@ function learnerStep(s, i, e) {
         <strong>${esc(s.title)}</strong>
         ${sessionLine}
         ${s.description && st.key !== "locked" ? `<div class="step-desc">${esc(s.description)}</div>` : ""}
-        ${open && catchUp(s) ? `<div class="rec-note">${icons.play}<div><b>Catch Up On The Recording</b><span>Missed the session, or part of it? Watch the recording, then click <em>I've Watched It</em>. The session will count toward your completion.</span></div></div>` : ""}
+        ${open && catchUp(s) ? `<div class="rec-note">${icons.play}<div><b>Catch Up On The Recording</b><span>Missed the session, or part of it? Watch the recording${recordingLinks(s).length > 1 ? ` (${partsWord(recordingLinks(s).length)})` : ""}, then click <em>I've Watched It</em>. The session will count toward your completion.</span></div></div>` : ""}
         <div class="step-flags">
           <span class="pill ${stateClass}">${esc(st.label)}</span>${score}${duePill(info)}${s.standard_minutes && st.key !== "done" ? `<span class="pill">About ${s.standard_minutes >= 60 ? `${Math.floor(s.standard_minutes / 60)}h${s.standard_minutes % 60 ? ` ${s.standard_minutes % 60}m` : ""}` : `${s.standard_minutes}m`}</span>` : ""}
           ${s.step_type === "ilt_session" && open && !catchUp(s) ? `<span class="muted small">Attendance is recorded by the ${team()}.</span>` : ""}

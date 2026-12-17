@@ -596,7 +596,7 @@ export async function exportProgramWorkbook(program) {
       { h: "Time Limit (Min)", key: "time_limit_minutes", w: 9, f: "int" }, { h: "Attempts Allowed", key: "max_attempts", w: 9, f: "int" },
       { h: "Questions", v: (s) => d.questions.filter((q) => q.step_id === s.id).length || null, w: 9, f: "int" },
       { h: "Link", v: (s) => (Array.isArray(s.step_links) ? s.step_links[0]?.url : s.step_links?.url) ?? "", w: 34, wrap: true },
-      { h: "Recording Link", key: "recording_url", w: 30, wrap: true }, { h: "Instructions", key: "description", w: 44, wrap: true },
+      { h: "Recording Links", key: "recording_url", w: 30, wrap: true }, { h: "Instructions", key: "description", w: 44, wrap: true },
     ],
     rows: steps,
   });

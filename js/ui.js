@@ -358,6 +358,8 @@ export function downloadBlob(blob, filename) {
 }
 
 // "Learner Name" style file names: no characters that upset Windows or zip tools
+// A live session's recording links (Teams can make several): stored one per line
+export const recordingLinks = (s) => String(s?.recording_url ?? "").split(/\s*\n\s*/).map((u) => u.trim()).filter(Boolean);
 export const safeName = (s) => String(s ?? "").replace(/[\\/:*?"<>|]+/g, "-").replace(/\s+/g, " ").trim().slice(0, 80) || "Untitled";
 
 export const ROLE_LABEL = { admin: "Admin", ld: "Trainer", learner: "Learner", leader: "Leader" };

@@ -4,7 +4,7 @@
 //             #/reviews/<program>  the review page
 //   Trainers: Program → Reviews tab (reviewers, who approved what, comments)
 import { sb } from "../supabase.js";
-import { team, esc, toast, openModal, icons, stepIcon, statusPill, fmtDate, fmtDateTime, PROGRAM_TYPE, STEP_TYPE, QTYPE, LIKERT, ROLE_LABEL } from "../ui.js";
+import { recordingLinks, team, esc, toast, openModal, icons, stepIcon, statusPill, fmtDate, fmtDateTime, PROGRAM_TYPE, STEP_TYPE, QTYPE, LIKERT, ROLE_LABEL } from "../ui.js";
 
 // ---------------------------------------------------------------------
 // Shared: the parts of a program, and a fingerprint of what each looked like
@@ -140,7 +140,7 @@ function stepBody(s, qs) {
   ].filter(Boolean);
   const extra = {
     module: open("Open Module"),
-    ilt_session: open("Teams Link") + (s.recording_url ? ` <a class="btn sm" href="${esc(s.recording_url)}" target="_blank" rel="noopener">${icons.play} Recording</a>` : ""),
+    ilt_session: open("Teams Link") + recordingLinks(s).map((u, i, all) => ` <a class="btn sm" href="${esc(u)}" target="_blank" rel="noopener">${icons.play} ${all.length > 1 ? `Recording ${i + 1}` : "Recording"}</a>`).join(""),
     resource: open("Open Document"),
     survey: qs.length ? questionsHtml(qs) : open("Open Survey"),
     assessment: questionsHtml(qs),
