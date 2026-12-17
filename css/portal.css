@@ -1653,3 +1653,22 @@ table.data tr.editing td { background: var(--primary-50); }
 .rec-note span { display: block; font-size: 13px; line-height: 1.45; color: var(--ink-2); }
 .rec-note em { font-style: normal; font-weight: 600; color: var(--ink); }
 .pill svg { width: 12px; height: 12px; vertical-align: -2px; }
+
+/* Shared report: Assessment Results (update 39) */
+.assess-figs { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 0; margin: 4px 0 14px; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+.assess-figs > div { display: grid; gap: 2px; padding: 10px 12px; border-left: 1px solid var(--line); background: var(--surface-2); }
+.assess-figs > div:first-child { border-left: 0; }
+.assess-figs b { font-size: 20px; font-weight: 700; color: var(--navy-800); line-height: 1.1; font-variant-numeric: tabular-nums; }
+.assess-figs b small { font-size: 12px; font-weight: 600; color: var(--muted); }
+.assess-figs span { font-size: 11px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--muted); }
+.hbar-track.below i { background: #d9a2a0; }
+.aq-list { margin: 0; padding: 0 0 0 20px; display: grid; gap: 10px; }
+.aq-list li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 12px; align-items: center; font-size: 13px; }
+.aq-list li::marker { color: var(--muted); font-size: 12px; }
+.aq-text { grid-column: 1 / -1; font-weight: 500; }
+.aq-rate { display: flex; align-items: center; gap: 8px; font-variant-numeric: tabular-nums; }
+.aq-list .muted { text-align: right; white-space: nowrap; }
+.assess-who { display: grid; gap: 6px; margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); }
+.who-chip { display: inline-flex; align-items: baseline; gap: 4px; margin: 0 10px 0 4px; }
+@media (max-width: 900px) { .assess-figs { grid-template-columns: repeat(4, minmax(0, 1fr)); } .assess-figs > div:nth-child(5) { border-left: 0; } .assess-figs > div:nth-child(n+5) { border-top: 1px solid var(--line); } .assess-figs > div:last-child { grid-column: span 2; } }
+@media print { .assess-report { break-inside: avoid; } }

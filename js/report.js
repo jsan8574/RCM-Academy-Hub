@@ -48,6 +48,12 @@ const DEF = {
   overdue: "Active learners who haven't completed and are past their due date (their own date if they were given extra time).",
   didNotComplete: "The program has ended, so these learners can no longer finish. They didn't complete every required step, for example they missed a live session and no make-up session was held. The % is out of active learners.",
   score: "The average of graded assessment scores. Surveys and ungraded steps aren't included.",
+  aPassed: "Learners who passed, out of the active learners each assessment is assigned to. Learners the team marked as completed count as passed.",
+  aScore: "The average of each learner's best score. Learners who haven't taken it yet aren't included.",
+  aFirstTry: "Learners who passed on their first attempt, out of the learners who took it.",
+  aStill: "Learners who haven't passed yet: they took it and didn't reach the pass mark, or haven't taken it.",
+  aSpread: "Each learner's best score, grouped by range.",
+  aQuestion: "How often learners answered this question correctly, across every submitted attempt. Matching and crossword answers count by the share of points earned.",
   stepDone: "Learners who completed this step, out of the active learners it is assigned to.",
   rowProgress: "Required steps finished, out of the required steps assigned to this learner.",
 };
@@ -99,14 +105,16 @@ async function start() {
       // A program's report also gets its live-session attendance (update 32) and survey results
       // (update 33); each is skipped if that update hasn't been run yet
       const extra = (name) => (kind ? null : call(name).catch(() => null));
-      const [main, sessions, surveys, more, late] = await Promise.all([call(rpc), extra("report_session_data"), extra("report_survey_data"),
+      const [main, sessions, surveys, more, late, tests] = await Promise.all([call(rpc), extra("report_session_data"), extra("report_survey_data"),
         kind === "hours" ? call("hours_report_extras").catch(() => null) : null,   // holidays + work hours (update 34)
-        kind === "hours" ? null : call("report_extension_data").catch(() => null)]);   // steps reopened after the program ended (update 35)
+        kind === "hours" ? null : call("report_extension_data").catch(() => null),   // steps reopened after the program ended (update 35)
+        extra("report_assessment_data")]);   // assessment results (update 39)
       data = main;
       if (data && more && typeof more === "object") Object.assign(data, { holidays: more.holidays ?? [], markets: more.markets ?? {}, work_hours: more.work_hours ?? [] });
       if (data && Array.isArray(sessions)) data.sessions = sessions;
       if (data && Array.isArray(surveys)) data.surveys = surveys;
       if (data && Array.isArray(late)) data.extensions = late;
+      if (data && Array.isArray(tests)) data.assessments = tests;
     } catch { /* shown below */ }
   }
   if (!data) {
@@ -213,6 +221,7 @@ function render(d) {
       ${notesSection(d)}
       ${showLearners ? learnersSection(d) : ""}
       ${!project ? attendanceSection(d) : ""}
+      ${!project ? assessmentSection(d) : ""}
       ${!project ? surveySection(d) : ""}
       ${!project && d.steps.length ? journeySection(d) : ""}
       ${d.tasks.length ? tasksSection(d) : ""}
@@ -243,6 +252,9 @@ function legendSection(d, showLearners) {
         ${(d.sessions ?? []).length ? `
           <div><h3>Live Session Attendance</h3>${defs([["Present", DEF.present], ["Partial", DEF.partial], ["Absent", DEF.absent],
             ["Attendance Rate", DEF.attendRate], ["Learner Time", DEF.learnerTime]])}</div>` : ""}
+        ${(d.assessments ?? []).length ? `
+          <div><h3>Assessment Results</h3>${defs([["Passed", DEF.aPassed], ["Average Score", DEF.aScore], ["First-Try Pass", DEF.aFirstTry],
+            ["Still To Pass", DEF.aStill], ["Answered Correctly", DEF.aQuestion]])}</div>` : ""}
         ${(d.surveys ?? []).length ? `
           <div><h3>Survey Results</h3>${defs([["Responses", DEF.responses], ["Average Rating", DEF.rating],
             ["Agree", DEF.agree], ["Net Promoter Score", DEF.nps]])}</div>` : ""}
@@ -505,6 +517,74 @@ function attendanceSection(d) {
             ${!(x.partial_people ?? []).length && !(x.absent_people ?? []).length && !(x.recording_people ?? []).length ? '<span class="muted small">Everyone present</span>' : ""}</td>
         </tr>`).join("")}</tbody>
       </table></div>
+    </section>`;
+}
+
+// ---------------------------------------------------------------------
+// Assessment Results (update 39): pass rate, scores and the hardest questions
+// ---------------------------------------------------------------------
+function assessmentSection(d) {
+  const A = d.assessments ?? [];
+  if (!A.length) return "";
+  const sum = (k) => A.reduce((a, x) => a + Number(x[k] ?? 0), 0);
+  const seats = sum("assigned"), passed = sum("passed"), took = sum("took"), firstTry = sum("first_try");
+  const scored = A.filter((x) => x.avg_best != null);
+  const avg = scored.length ? Math.round(scored.reduce((a, x) => a + Number(x.avg_best) * x.took, 0) / scored.reduce((a, x) => a + x.took, 0)) : null;
+  const notTaken = A.reduce((a, x) => a + (x.not_taken ?? []).length, 0);
+  const kpi = (title, def, body, cls = "") => `<div class="card kpi ${cls}" tabindex="0" ${tip(title, def)}><span class="label">${title} ${INFO}</span>${body}</div>`;
+  const BANDS = ["90–100%", "80–89%", "70–79%", "60–69%", "Under 60%"];
+  const bars = (counts, total, mark) => `<div class="bars-h">${BANDS.map((l, i) => {
+    const p = pct(counts[i], total);
+    const below = mark != null && [100, 89, 79, 69, 59][i] < Number(mark);   // the whole range is under the pass mark
+    return `<div class="bar-row"><span class="bar-name">${l}</span><div class="hbar-track${below ? " below" : ""}"><i style="width:${p}%"></i></div><b>${counts[i]}</b><span class="muted small">${p}%</span></div>`;
+  }).join("")}</div>`;
+  const qRow = (q) => `<li tabindex="0" ${tip(`${q.rate ?? 0}% answered correctly`, DEF.aQuestion)}>
+      <span class="aq-text">${esc(q.question)}</span>
+      <span class="aq-rate">${meter(Number(q.rate ?? 0))}</span>
+      <span class="muted small">${q.correct} of ${q.answered}${q.partly ? ` · ${q.partly} partly` : ""}</span></li>`;
+  return `
+    <section class="report-section">
+      <h2>Assessment Results</h2>
+      <p class="muted small" style="margin:-4px 0 10px">How learners did on each assessment. Learners' answers and the correct answers are never shown.</p>
+      <div class="kpi-grid">
+        ${kpi("Passed", DEF.aPassed, `<b>${pct(passed, seats)}%</b><span class="muted small">${passed} of ${plural(seats, "learner")}${A.length > 1 ? ` across ${A.length} assessments` : ""}</span>`, "accent")}
+        ${kpi("Average Score", DEF.aScore, `<b>${avg == null ? "–" : `${avg}%`}</b><span class="muted small">${avg == null ? "no attempts yet" : "best attempt"}</span>`)}
+        ${kpi("First-Try Pass", DEF.aFirstTry, `<b>${took ? `${pct(firstTry, took)}%` : "–"}</b><span class="muted small">${took ? `${firstTry} of ${took} who took it` : "no attempts yet"}</span>`)}
+        ${kpi("Still To Pass", DEF.aStill, `<b>${seats - passed}</b><span class="muted small">${notTaken ? `${notTaken} haven't taken it yet` : "everyone has taken it"}</span>`, seats - passed ? "warn" : "")}
+      </div>
+      ${A.map((x) => {
+        const qs = (x.questions ?? []).filter((q) => q.answered).slice().sort((a, b) => Number(a.rate) - Number(b.rate));
+        const meta = [x.pass_mark != null ? `Pass mark ${Number(x.pass_mark)}%` : "", x.max_attempts ? `Up to ${plural(x.max_attempts, "attempt")}` : "",
+          x.avg_minutes != null ? `About ${Math.max(1, Math.round(Number(x.avg_minutes)))} min per attempt` : ""].filter(Boolean).join(" · ");
+        return `
+        <div class="card survey-report assess-report">
+          <div class="card-head">
+            <h3>${esc(x.title)}</h3>
+            <span class="muted small">${esc(meta)}</span>
+          </div>
+          <div class="assess-figs">
+            <div tabindex="0" ${tip("Passed", DEF.aPassed)}><b>${x.passed}<small> / ${x.assigned}</small></b><span>Passed</span></div>
+            <div><b>${x.took}<small> / ${x.assigned}</small></b><span>Took It</span></div>
+            <div tabindex="0" ${tip("Average Score", DEF.aScore)}><b>${x.avg_best == null ? "–" : `${x.avg_best}%`}</b><span>Average Score</span></div>
+            <div><b>${x.high == null ? "–" : `${x.high}%`}</b><span>Highest</span></div>
+            <div><b>${x.low == null ? "–" : `${x.low}%`}</b><span>Lowest</span></div>
+            <div tabindex="0" ${tip("First-Try Pass", DEF.aFirstTry)}><b>${x.took ? `${pct(x.first_try, x.took)}%` : "–"}</b><span>First-Try Pass</span></div>
+            <div><b>${x.attempts}</b><span>Attempts</span></div>
+          </div>
+          ${x.took ? `<div class="survey-grid">
+            <div class="survey-q"><div class="survey-q-head"><strong>Score Spread</strong><span class="muted small" tabindex="0" ${tip("Score Spread", DEF.aSpread)}>best score per learner ${INFO}</span></div>
+              ${bars(x.bands ?? [], x.took, x.pass_mark)}</div>
+            <div class="survey-q"><div class="survey-q-head"><strong>Questions, Hardest First</strong><span class="muted small">answered correctly</span></div>
+              ${qs.length ? `<ol class="aq-list">${qs.slice(0, 5).map(qRow).join("")}</ol>
+                ${qs.length > 5 ? `<details class="more-answers"><summary class="text-btn">Show All ${qs.length} Questions</summary><ol class="aq-list" start="6">${qs.slice(5).map(qRow).join("")}</ol></details>` : ""}`
+                : '<p class="muted small">No question details for these attempts.</p>'}</div>
+          </div>` : '<p class="muted">No one has taken this assessment yet.</p>'}
+          ${(x.not_passed ?? []).length || (x.not_taken ?? []).length ? `<div class="assess-who">
+            ${(x.not_passed ?? []).length ? `<div><span class="muted small">Not passed yet:</span> ${x.not_passed.map((p) => `<span class="who-chip"><b>${esc(p.name)}</b> <span class="muted small">${p.best}% · ${plural(p.tries, "attempt")}</span></span>`).join("")}</div>` : ""}
+            ${(x.not_taken ?? []).length ? `<div><span class="muted small">Not taken yet:</span> <span class="small">${esc(x.not_taken.join(", "))}</span></div>` : ""}
+          </div>` : ""}
+        </div>`;
+      }).join("")}
     </section>`;
 }
 
