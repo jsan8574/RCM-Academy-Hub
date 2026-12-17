@@ -188,6 +188,9 @@ async function loadEnrollments(programId = null) {
     // Still finishing reopened steps: shown with the programs in progress, due on the last Finish By date
     const late = view.steps.filter((s) => s.extendedUntil && s.state.key !== "done");
     if (late.length) { view.reopened = late; view.dueDate = late.map((s) => s.extendedUntil).sort().at(-1); }
+    // Recordings still to watch after the program ended (update 38): the program stays with those in progress
+    const recs = e.program.status === "completed" ? view.steps.filter((s) => catchUp(s) && s.state.key === "open") : [];
+    if (recs.length) view.recordings = recs;
     return view;
   });
 }
@@ -212,6 +215,7 @@ function stepState(step, e) {
   const status = e.program.status;
   if (status === "scheduled") return { key: "locked", label: "Opens When The Program Starts" };
   if (status === "on_hold") return { key: "locked", label: "Paused: The Program Is On Hold" };
+  if (status === "completed" && catchUp(step)) return { key: "open", label: "Recording Available" };
   if ((status === "completed" && !step.extendedUntil) || status === "archived") return { key: "locked", label: "Closed: The Program Has Ended" };
   if (!gatesPassed(e)) {
     return { key: "locked", label: e.program.welcome_video_path && !e.welcome_completed_at
@@ -260,7 +264,7 @@ async function dashboard(main) {
     return;
   }
 
-  const ended = (e) => ["completed", "archived"].includes(e.program.status) && !e.reopened;
+  const ended = (e) => ["completed", "archived"].includes(e.program.status) && !e.reopened && !e.recordings;
   const active = list.filter((e) => !ended(e));
   const finished = list.filter(ended);
 
@@ -270,16 +274,18 @@ async function dashboard(main) {
   for (const e of active) {
     for (const s of e.steps) {
       if (s.state.key === "done") continue;
-      const info = dueInfo(s.due_at);
+      // After the program ends, a recording to watch has no deadline to chase
+      const info = e.program.status === "completed" && !s.extendedUntil ? null : dueInfo(s.due_at);
       if (info && info.cls) attention.push({ e, s, info, when: new Date(s.due_at).getTime() });
       if (s.state.key === "redo") attention.push({ e, s, info: { cls: "crit", text: "Upload Returned" }, when: 0 });
     }
-    const pInfo = !e.reopened && dueInfo(e.dueDate, e.pct === 100);   // reopened steps already show their own date
+    const pInfo = !e.reopened && !e.recordings && dueInfo(e.dueDate, e.pct === 100);   // reopened steps already show their own date
     if (pInfo && pInfo.cls) attention.push({ e, s: null, info: pInfo, when: new Date(e.dueDate).getTime() });
   }
   attention.sort((a, b) => a.when - b.when);
 
-  const sessions = active.flatMap((e) => e.steps
+  // Ended programs (shown only for a recording to watch) have no sessions coming up
+  const sessions = active.filter((e) => !["completed", "archived"].includes(e.program.status)).flatMap((e) => e.steps
     .filter((s) => s.step_type === "ilt_session" && s.session_start && new Date(s.session_end ?? s.session_start).getTime() > now)
     .map((s) => ({ e, s })))
     .sort((a, b) => new Date(a.s.session_start) - new Date(b.s.session_start))
@@ -321,9 +327,9 @@ async function dashboard(main) {
 }
 
 function programCard(e) {
-  const next = e.reopened?.[0] ?? e.steps.find((s) => s.is_required && s.state.key !== "done");
+  const next = e.reopened?.[0] ?? e.recordings?.[0] ?? e.steps.find((s) => s.is_required && s.state.key !== "done");
   // An ended program has no deadline left to chase (unless steps were reopened)
-  const ended = ["completed", "archived"].includes(e.program.status) && !e.reopened;
+  const ended = ["completed", "archived"].includes(e.program.status) && !e.reopened && !e.recordings;
   const info = dueInfo(e.dueDate, e.pct === 100 || ended);
   return `
     <a class="card program-card" href="${mode.base}/${e.program_id}">
@@ -340,6 +346,7 @@ function programCard(e) {
         ${e.program.status === "on_hold" ? '<span class="pill warn">On Hold</span>' : ""}
         ${e.program.status === "scheduled" ? '<span class="pill prog">Starting Soon</span>' : ""}
         ${e.reopened ? '<span class="pill teal">Extra Time Given</span>' : ""}
+        ${e.recordings && !e.reopened ? `<span class="pill teal">${icons.play} Recording To Watch</span>` : ""}
       </div>
       ${next ? `<div class="next-up">Next: <strong>${esc(next.title)}</strong> <span class="muted">· ${esc(next.state.label)}</span></div>`
         : e.total ? '<div class="next-up good">All Steps Complete 🎉</div>' : ""}
@@ -392,6 +399,7 @@ async function programPage(main, ctx, programId) {
     ${p.status === "on_hold" ? `<div class="notice" style="margin-top:10px">This program is on hold. Steps are paused until the ${team()} resumes it.</div>` : ""}
     ${p.status === "scheduled" ? `<div class="notice info" style="margin-top:10px">This program starts ${p.start_date ? esc(fmtDate(p.start_date)) : "soon"}. Steps open once it begins.</div>` : ""}
     ${e.reopened ? `<div class="notice info" style="margin-top:10px">This program has ended, but you've been given extra time to finish ${e.reopened.length === 1 ? `<b>${esc(e.reopened[0].title)}</b>` : `${e.reopened.length} steps`} until <b>${esc(fmtDate(e.dueDate))}</b>. You've got this!</div>` : ""}
+    ${e.recordings && !e.reopened ? `<div class="notice info" style="margin-top:10px">This program has ended, but you can still watch the recording of ${e.recordings.length === 1 ? `<b>${esc(e.recordings[0].title)}</b>` : `${e.recordings.length} live sessions`} and confirm it below. It will count toward your completion.</div>` : ""}
 
     <section class="hero reveal" style="--i:1">
       <div class="aurora"><span></span><span></span><span></span></div>
@@ -614,7 +622,7 @@ function learnerStep(s, i, e) {
   const url = e.linkByStep[s.id];
   const p = e.progressByStep[s.id];
   const ups = e.uploadsByStep[s.id] ?? [];
-  const info = dueInfo(s.due_at, st.key === "done");
+  const info = e.program.status === "completed" && !s.extendedUntil ? null : dueInfo(s.due_at, st.key === "done");
   const open = st.key === "open" || st.key === "redo";
   const base = `${mode.base}/${e.program_id}`;
 
