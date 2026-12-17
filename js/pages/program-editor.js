@@ -6,6 +6,7 @@ import { brand, team,
 } from "../ui.js";
 import { loadWindowHosts, canTrack } from "../module-window.js";
 import { renderFormBuilder } from "./form-builder.js";
+import { exportProgramWorkbook } from "../program-export.js";
 import { renderFormResults } from "./form-results.js";
 import { tasksTab } from "./program-tasks.js";
 import { reviewsTab } from "./program-reviews.js";
@@ -104,6 +105,7 @@ export async function renderProgramEditor(main, ctx) {
           canDelete && !project ? { divider: true } : null,
           canDelete ? { label: "Delete", attrs: "data-delete", danger: true } : null,
         ], "More program actions")}
+        ${project ? "" : `<button type="button" class="share-link" data-export title="Download everything about this program as an Excel file">${icons.download} Export</button>`}
         <button type="button" class="share-link" data-share>${icons.share} Share Report</button>
       </div>
     </header>
@@ -117,6 +119,22 @@ export async function renderProgramEditor(main, ctx) {
     b.addEventListener("click", () => changeStatus(program, b.dataset.status, b.textContent, reload)));
   main.querySelector("[data-duplicate]")?.addEventListener("click", () => duplicateProgram(program, ctx.me));
   main.querySelector("[data-share]").addEventListener("click", () => shareReport(program));
+  main.querySelector("[data-export]")?.addEventListener("click", async (e) => {
+    const btn = e.currentTarget;
+    if (btn.dataset.busy) return;
+    const label = btn.innerHTML;
+    btn.dataset.busy = "1";
+    btn.innerHTML = `${icons.download} Preparing…`;
+    try {
+      await exportProgramWorkbook(program);
+      toast("Program report downloaded.");
+    } catch (err) {
+      toast(`Couldn't export: ${err.message}`, "err");
+    } finally {
+      delete btn.dataset.busy;
+      btn.innerHTML = label;
+    }
+  });
   main.querySelector("[data-archive]")?.addEventListener("click", () => closeAndArchive(program, reload));
   main.querySelector("[data-delete]")?.addEventListener("click", () => deleteProgram(program));
 
