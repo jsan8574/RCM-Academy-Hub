@@ -18,13 +18,15 @@ export function toast(message, kind = "ok") {
 // `onSubmit(form)` returns false to keep the modal open; throw to show an error.
 // It closes only with ✕, Cancel or Esc (a click outside doesn't close it, so nothing typed is lost by accident).
 // `draft`: a key to keep what's typed on this device until it's saved, e.g. "step:<program>:new".
-export function openModal({ title, intro = "", body, submitLabel = "Save", danger = false, wide = false, onSubmit, cancelLabel = "Cancel", draft = null }) {
+// saved: the pop-up shows details that are already saved, so its Save button starts as "Saved"
+export function openModal({ title, intro = "", body, submitLabel = "Save", danger = false, wide = false, onSubmit, cancelLabel = "Cancel", draft = null, saved = false }) {
   const backdrop = document.createElement("div");
   backdrop.className = "modal-backdrop";
   backdrop.innerHTML = `
     <form class="modal ${wide ? "wide" : ""}" role="dialog" aria-modal="true" aria-labelledby="modal-title" novalidate>
       <div class="modal-head">
         <button type="button" class="modal-x" data-close aria-label="Close" title="Close">${icons.x}</button>
+        ${body ? `<button type="button" class="modal-x modal-expand" data-expand aria-label="Expand" title="Expand">${icons.expand}</button>` : ""}
         <h2 id="modal-title">${esc(title)}</h2>
         ${intro ? `<p>${intro}</p>` : ""}
       </div>
@@ -46,6 +48,16 @@ export function openModal({ title, intro = "", body, submitLabel = "Save", dange
   const onKey = (e) => { if (e.key === "Escape") close(); };
   document.addEventListener("keydown", onKey);
   form.querySelectorAll("[data-close]").forEach((b) => b.addEventListener("click", close));
+  // Expand: the pop-up fills the screen, for long forms and lists
+  form.querySelector("[data-expand]")?.addEventListener("click", (e) => {
+    const big = form.classList.toggle("expanded");
+    const b = e.currentTarget;
+    b.innerHTML = big ? icons.collapse : icons.expand;
+    b.title = big ? "Restore Size" : "Expand";
+    b.setAttribute("aria-label", b.title);
+  });
+  // Save buttons show "Saved" while nothing has changed since the last save
+  const tracker = submitBtn && /^Save\b/.test(submitLabel) ? trackSaved(form, submitBtn, { saved, onIdle: close }) : null;
 
   form.addEventListener("submit", async (e) => {
     e.preventDefault();
@@ -55,6 +67,7 @@ export function openModal({ title, intro = "", body, submitLabel = "Save", dange
     try {
       const keepOpen = (await onSubmit(form)) === false;
       if (!keepOpen) { if (draft) drafts.clear(draft); close(); }
+      else if (tracker && errorBox.hidden) tracker.markSaved();
     } catch (err) {
       errorBox.textContent = err.message || "Something went wrong.";
       errorBox.hidden = false;
@@ -66,6 +79,47 @@ export function openModal({ title, intro = "", body, submitLabel = "Save", dange
   if (draft) drafts.attach(form, draft);
   setTimeout(() => form.querySelector(".modal-body input, .modal-body select, .modal-body textarea, button[type=submit]")?.focus(), 0);
   return { form, close };
+}
+
+// ---------------------------------------------------------------------
+// "Saved" look for a Save button: soft grey with a tick while nothing has changed
+// since the last save; it turns back into the normal button as soon as something changes.
+// ---------------------------------------------------------------------
+export function setSavedLook(btn, on) {
+  if (!btn) return;
+  if (btn.dataset.label == null) btn.dataset.label = btn.innerHTML;
+  if (btn.classList.contains("is-saved") === on) return;
+  btn.classList.toggle("is-saved", on);
+  btn.innerHTML = on ? `${icons.check}<span>Saved</span>` : btn.dataset.label;
+  if (on) {
+    btn.setAttribute("aria-disabled", "true");
+    btn.title = "Everything here is saved. Change something to save again.";
+  } else {
+    btn.removeAttribute("aria-disabled");
+    btn.removeAttribute("title");
+  }
+}
+const fieldState = (form) => JSON.stringify([...form.elements]
+  .filter((el) => el.name !== "password" && !["file", "submit", "button", "reset", "search"].includes(el.type))
+  .map((el) => (el.type === "checkbox" || el.type === "radio" ? el.checked : el.value)));
+// saved: the form shows saved details now. onIdle: what pressing the button does while
+// nothing has changed (a pop-up just closes; a page form does nothing).
+export function trackSaved(form, btn, { saved = false, onIdle = null } = {}) {
+  let snap = saved ? fieldState(form) : null;
+  const check = () => { if (snap != null) setSavedLook(btn, fieldState(form) === snap); };
+  form.addEventListener("input", check);
+  form.addEventListener("change", check);
+  // Rows added or removed (e.g. a link or a date) count as a change too
+  new MutationObserver(() => queueMicrotask(check)).observe(form, { childList: true, subtree: true });
+  // Runs before the form's own save
+  form.addEventListener("submit", (e) => {
+    if (!btn.classList.contains("is-saved")) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    onIdle?.();
+  }, true);
+  if (saved) setSavedLook(btn, true);
+  return { markSaved() { snap = fieldState(form); setSavedLook(btn, true); } };
 }
 
 // ---------------------------------------------------------------------
@@ -428,6 +482,7 @@ export const icons = {
   download: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v12M7 11l5 5 5-5M4 20h16"/></svg>',
   archive: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="5" rx="1"/><path d="M5 9v10a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V9M10 13h4"/></svg>',
   filter: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5h16l-6 7.5V19l-4 1.5v-8z"/></svg>',
+  play: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M10.5 8.8v6.4l5-3.2z" fill="currentColor"/></svg>',
   check: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>',
   calendar: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/></svg>',
   flag: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 21V4M5 4h11l-2 4 2 4H5"/></svg>',

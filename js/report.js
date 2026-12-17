@@ -385,6 +385,7 @@ function learnersSection(d) {
   for (const x of d.sessions ?? []) {
     for (const nm of x.absent_people ?? []) (d.missed ??= {})[nm] = [...(d.missed?.[nm] ?? []), x.title];
     for (const pp of x.partial_people ?? []) (d.missed ??= {})[pp.name] = [...(d.missed?.[pp.name] ?? []), `${x.title} (partial)`];
+    for (const nm of x.recording_people ?? []) (d.missed ??= {})[nm] = [...(d.missed?.[nm] ?? []), `${x.title} (watched the recording)`];
   }
   d.learners.sort((a, b) => !!a.dropped_at - !!b.dropped_at);   // drop-outs last
   const opts = (k) => [...new Set(d.learners.map((l) => l[k] || NOT_SET))].sort((a, b) => (a === NOT_SET) - (b === NOT_SET) || a.localeCompare(b));
@@ -470,7 +471,7 @@ function attendanceSection(d) {
   const S = d.sessions ?? [];
   if (!S.length) return "";
   const sum = (k) => S.reduce((a, x) => a + Number(x[k] ?? 0), 0);
-  const seats = sum("assigned"), present = sum("present"), partial = sum("partial"), absent = sum("absent");
+  const seats = sum("assigned"), present = sum("present"), partial = sum("partial"), absent = sum("absent"), caughtUp = sum("recording");
   const reasons = {};
   for (const x of S) for (const [r, n] of Object.entries(x.reasons ?? {})) reasons[r] = (reasons[r] ?? 0) + Number(n);
   const kpi = (title, def, body, cls = "") => `<div class="card kpi ${cls}" tabindex="0" ${tip(title, def)}><span class="label">${title} ${INFO}</span>${body}</div>`;
@@ -483,7 +484,7 @@ function attendanceSection(d) {
       <p class="muted small" style="margin:-4px 0 10px">Who attended each live session, from the Teams attendance reports.</p>
       <div class="kpi-grid five">
         ${kpi("Sessions", DEF.sessions, `<b>${S.length}</b><span class="muted small">${S.filter((x) => x.has_report).length} with a Teams report</span>`)}
-        ${kpi("Attendance Rate", DEF.attendRate, `<b>${pct(present, seats)}%</b><span class="muted small">${present} of ${seats} seats present</span>`, "accent")}
+        ${kpi("Attendance Rate", DEF.attendRate, `<b>${pct(present, seats)}%</b><span class="muted small">${present} of ${seats} seats present${caughtUp ? ` · ${caughtUp} caught up on the recording` : ""}</span>`, "accent")}
         ${kpi("Partial Attendance", DEF.partial, `<b>${partial}</b><span class="muted small">${partial ? `${pct(partial, seats)}% of seats` : "none"}</span>`, partial ? "warn" : "")}
         ${kpi("Absent", DEF.absent, `<b>${absent}</b><span class="muted small">${pct(absent, seats)}% of seats</span>`, absent ? "warn" : "")}
         ${kpi("Learner Time", DEF.learnerTime, `<b>${fmtMin(sum("minutes"))}</b><span class="muted small">across all sessions</span>`)}
@@ -500,7 +501,8 @@ function attendanceSection(d) {
           <td data-sort="${x.minutes}">${x.has_report ? fmtMin(Number(x.minutes)) : '<span class="muted">–</span>'}</td>
           <td class="who">${(x.partial_people ?? []).map((p) => `<div><b>${esc(p.name)}</b> <span class="muted small">Partial · ${fmtMin(Number(p.minutes))} · ${esc(p.reason)}</span></div>`).join("")}
             ${(x.absent_people ?? []).length ? `<div><span class="muted small">Absent: ${esc(x.absent_people.join(", "))}</span></div>` : ""}
-            ${!(x.partial_people ?? []).length && !(x.absent_people ?? []).length ? '<span class="muted small">Everyone present</span>' : ""}</td>
+            ${(x.recording_people ?? []).length ? `<div><span class="muted small">Watched the recording instead: ${esc(x.recording_people.join(", "))}</span></div>` : ""}
+            ${!(x.partial_people ?? []).length && !(x.absent_people ?? []).length && !(x.recording_people ?? []).length ? '<span class="muted small">Everyone present</span>' : ""}</td>
         </tr>`).join("")}</tbody>
       </table></div>
     </section>`;

@@ -253,6 +253,7 @@ function editTask(program, task, team, redraw) {
         <textarea class="input prose short" name="details">${esc(t.details ?? "")}</textarea></label>
       ${task ? '<div><button type="button" class="btn sm ghost danger" data-del>Delete Task</button></div>' : ""}`,
     submitLabel: task ? "Save Task" : "Add Task",
+    saved: !!task,
     onSubmit: async (f) => {
       const title = f.title.value.trim();
       if (!title) throw new Error("Please name the task.");

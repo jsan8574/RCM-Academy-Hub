@@ -362,6 +362,7 @@ const BAD_NAME = /[<>"`\\]/;
 function orgSettings() {
   openModal({
     title: "Organization Settings",
+    saved: true,
     intro: me.is_super_admin
       ? "These names show on every screen and report in this department. The main department's names also show on the sign-in page and in the emails."
       : "These names show on every screen and report in this department.",

@@ -441,6 +441,7 @@ function editDetails(p, main) {
     body: `<label class="field">Full Name <input class="input" name="full_name" value="${esc(p.full_name)}" required></label>
            ${detailFields(p)}`,
     submitLabel: p.is_draft ? "Save Details" : undefined,
+    saved: !p.is_draft,
     onSubmit: async (f) => {
       const full_name = f.full_name.value.trim();
       if (!full_name) throw new Error("Please enter a name.");

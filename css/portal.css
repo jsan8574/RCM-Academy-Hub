@@ -1619,3 +1619,37 @@ table.data tr.editing td { background: var(--primary-50); }
 .wh-table td.name span { max-width: 220px; white-space: normal; }
 .report-closed { display: flex; align-items: center; gap: 8px; margin: 0 0 12px; font-size: 13.5px; }
 .report-closed svg { width: 16px; height: 16px; flex: none; }
+
+/* ---------- Pop-up: Expand ---------- */
+.modal-head:has(.modal-expand) { padding-right: 88px; }
+.modal-x.modal-expand { right: 46px; }
+.modal-x.modal-expand svg { width: 16px; height: 16px; }
+.modal.expanded {
+  max-width: min(1180px, calc(100vw - 32px)); height: calc(100vh - 32px);
+  display: flex; flex-direction: column; overflow: hidden;
+}
+.modal.expanded .modal-body { flex: 1; min-height: 0; overflow: auto; align-content: start; }
+.modal.expanded textarea.prose { min-height: 200px; }
+.modal.expanded .checklist, .modal.expanded .hol-list { max-height: none; }
+@media (max-width: 700px) { .modal-x.modal-expand { display: none; } .modal-head:has(.modal-expand) { padding-right: 52px; } }
+
+/* ---------- Save button: "Saved" while nothing has changed ---------- */
+.btn { transition: background-color .18s, color .18s, border-color .18s, box-shadow .18s; }
+.btn.is-saved, .btn.primary.is-saved,
+.btn.is-saved:hover, .btn.primary.is-saved:hover {
+  background: var(--surface-2); border-color: var(--line); color: var(--ink-3);
+  box-shadow: none; cursor: default;
+}
+.btn.is-saved svg { width: 14px; height: 14px; color: var(--good-ink); }
+
+/* ---------- Live session recording (update 37) ---------- */
+.rec-note {
+  display: grid; grid-template-columns: 18px 1fr; gap: 10px; align-items: start;
+  margin-top: 10px; padding: 10px 12px; max-width: 560px;
+  background: var(--surface-2); border: 1px solid var(--line); border-left: 2px solid var(--navy-800); border-radius: 4px;
+}
+.rec-note > svg { width: 18px; height: 18px; color: var(--navy-800); margin-top: 1px; }
+.rec-note b { display: block; font-size: 13px; font-weight: 700; color: var(--navy-800); margin-bottom: 2px; }
+.rec-note span { display: block; font-size: 13px; line-height: 1.45; color: var(--ink-2); }
+.rec-note em { font-style: normal; font-weight: 600; color: var(--ink); }
+.pill svg { width: 12px; height: 12px; vertical-align: -2px; }

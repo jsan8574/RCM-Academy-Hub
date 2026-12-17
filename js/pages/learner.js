@@ -198,6 +198,12 @@ const gatesPassed = (e) =>
   (!e.program.required_reading || e.reading_ack_at);
 
 // What a step looks like to the learner right now
+// A live session with a recording, once it's over: learners who missed it (or part of it)
+// can watch the recording and confirm it (update 37)
+const sessionOver = (s) => !s.session_start || new Date(s.session_end ?? s.session_start) < new Date();
+const catchUp = (s) => s.step_type === "ilt_session" && !!s.recording_url && sessionOver(s);
+const recOpened = (id) => { try { return !!localStorage.getItem(`rec-opened:${id}`); } catch { return false; } };
+
 function stepState(step, e) {
   const p = e.progressByStep[step.id];
   const latestUpload = e.uploadsByStep[step.id]?.[0];
@@ -215,6 +221,7 @@ function stepState(step, e) {
   if (step.close_at && new Date(step.close_at) < new Date()) return { key: "locked", label: "Closed" };
   if (step.step_type === "upload" && latestUpload?.status === "pending") return { key: "review", label: "Waiting For Trainer Review" };
   if (step.step_type === "upload" && latestUpload?.status === "rejected") return { key: "redo", label: "Returned: Please Upload Again" };
+  if (catchUp(step)) return { key: "open", label: "Recording Available" };
   if (p?.status === "in_progress") return { key: "open", label: "In Progress" };
   return { key: "open", label: step.step_type === "resource" ? "Extra · Not Counted" : "Ready To Start" };
 }
@@ -542,8 +549,15 @@ async function programPage(main, ctx, programId) {
     const btn = ev.target.closest("[data-act]");
     if (!btn) return;
     const step = e.steps.find((s) => s.id === btn.dataset.step);
-    if (mode.preview && !["view-file", "join", "open-doc"].includes(btn.dataset.act)) return previewOnly();
-    if (["join", "open-doc"].includes(btn.dataset.act) && mode.preview) return;
+    if (mode.preview && !["view-file", "join", "open-doc", "watch-rec"].includes(btn.dataset.act)) return previewOnly();
+    if (["join", "open-doc", "watch-rec"].includes(btn.dataset.act) && mode.preview) return;
+    // Opening the recording unlocks "I've Watched It"
+    if (btn.dataset.act === "watch-rec") {
+      try { localStorage.setItem(`rec-opened:${step.id}`, new Date().toISOString()); } catch {}
+      const done = btn.closest(".step").querySelector('[data-act="watched-rec"]');
+      if (done) { done.disabled = false; done.removeAttribute("title"); }
+    }
+    if (btn.dataset.act === "watched-rec") confirmRecording(step, reload);
     if (btn.dataset.act === "survey-done") surveyDone(step, reload);
     if (btn.dataset.act === "upload") uploadFile(step, e, reload);
     if (btn.dataset.act === "delete-upload") deleteUpload(step, e, reload);
@@ -571,6 +585,23 @@ async function sendRemark(me, programId, about, text) {
   if (msgErr) throw msgErr;
 }
 
+// "I've watched the recording": the live session then counts toward completion
+function confirmRecording(step, reload) {
+  openModal({
+    title: "Confirm You've Watched It",
+    intro: esc(step.title),
+    body: `<label class="check"><input type="checkbox" name="ok"> I watched the recording of this session from start to finish.</label>`,
+    submitLabel: "Confirm",
+    onSubmit: async (f) => {
+      if (!f.ok.checked) throw new Error("Tick the box to confirm.");
+      const { error } = await sb.rpc("confirm_recording_watched", { p_step: step.id });
+      if (error) throw new Error(/schema cache|does not exist|Could not find/i.test(error.message) ? "This isn't available just yet. Please try again later." : error.message);
+      toast(`Thank you! “${step.title}” now counts toward your completion.`);
+      reload();
+    },
+  });
+}
+
 // A small burst of colour when the learner confirms the reading
 function celebrate(box) {
   if (!box || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
@@ -589,6 +620,7 @@ function learnerStep(s, i, e) {
 
   let action = "";
   if (st.key === "done" && s.step_type === "assessment") action = `<a class="btn" href="${base}/assessment/${s.id}">View Results</a>`;
+  if (st.key === "done" && s.step_type === "ilt_session" && s.recording_url) action = `<a class="btn" href="${esc(s.recording_url)}" target="_blank" rel="noopener" data-act="watch-rec" data-step="${s.id}">${icons.play} ${p?.recording_confirmed_at ? "Watch Again" : "Watch Recording"}</a>`;
   if (open || (st.key === "done" && ["module", "resource"].includes(s.step_type))) {
     if (s.step_type === "module") {
       action = url ? `<a class="btn ${st.key === "done" ? "" : "primary"}" href="${base}/module/${s.id}">${st.key === "done" ? "Review Module" : p?.status === "in_progress" ? "Continue Module" : "Start Module"}</a>`
@@ -596,7 +628,11 @@ function learnerStep(s, i, e) {
     }
   }
   if (open) {
-    if (s.step_type === "ilt_session") {
+    if (s.step_type === "ilt_session" && catchUp(s)) {
+      const opened = recOpened(s.id);
+      action = `<a class="btn primary" href="${esc(s.recording_url)}" target="_blank" rel="noopener" data-act="watch-rec" data-step="${s.id}">${icons.play} Watch Recording</a>
+        <button class="btn" data-act="watched-rec" data-step="${s.id}" ${opened ? "" : 'disabled title="Open the recording first"'}>${icons.check} I've Watched It</button>`;
+    } else if (s.step_type === "ilt_session") {
       action = url ? `<a class="btn primary" href="${esc(url)}" target="_blank" rel="noopener" data-act="join" data-step="${s.id}">Join On Teams</a>` : "";
     }
     if (s.step_type === "assessment") action = `<a class="btn primary" href="${base}/assessment/${s.id}">${p ? "Continue Assessment" : "Start Assessment"}</a>`;
@@ -627,9 +663,11 @@ function learnerStep(s, i, e) {
         <strong>${esc(s.title)}</strong>
         ${sessionLine}
         ${s.description && st.key !== "locked" ? `<div class="step-desc">${esc(s.description)}</div>` : ""}
+        ${open && catchUp(s) ? `<div class="rec-note">${icons.play}<div><b>Catch Up On The Recording</b><span>Missed the session, or part of it? Watch the recording, then click <em>I've Watched It</em>. The session will count toward your completion.</span></div></div>` : ""}
         <div class="step-flags">
           <span class="pill ${stateClass}">${esc(st.label)}</span>${score}${duePill(info)}${s.standard_minutes && st.key !== "done" ? `<span class="pill">About ${s.standard_minutes >= 60 ? `${Math.floor(s.standard_minutes / 60)}h${s.standard_minutes % 60 ? ` ${s.standard_minutes % 60}m` : ""}` : `${s.standard_minutes}m`}</span>` : ""}
-          ${s.step_type === "ilt_session" && open ? `<span class="muted small">Attendance is recorded by the ${team()}.</span>` : ""}
+          ${s.step_type === "ilt_session" && open && !catchUp(s) ? `<span class="muted small">Attendance is recorded by the ${team()}.</span>` : ""}
+          ${st.key === "done" && p?.recording_confirmed_at ? `<span class="muted small">Completed by watching the recording.</span>` : ""}
           ${st.key === "done" && p?.override_by ? `<span class="muted small">Marked completed by the ${team()}.</span>` : ""}
         </div>
         ${latest ? `<div class="upload-line">

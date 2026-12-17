@@ -140,7 +140,7 @@ function stepBody(s, qs) {
   ].filter(Boolean);
   const extra = {
     module: open("Open Module"),
-    ilt_session: open("Teams Link"),
+    ilt_session: open("Teams Link") + (s.recording_url ? ` <a class="btn sm" href="${esc(s.recording_url)}" target="_blank" rel="noopener">${icons.play} Recording</a>` : ""),
     resource: open("Open Document"),
     survey: qs.length ? questionsHtml(qs) : open("Open Survey"),
     assessment: questionsHtml(qs),

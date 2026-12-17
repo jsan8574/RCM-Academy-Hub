@@ -2,7 +2,7 @@
 import { sb } from "../supabase.js";
 import { brand, team,
   esc, toast, openModal, actionMenu, icons, stepIcon, statusPill, fmtDate, fmtDateTime, toLocalInput, fromLocalInput,
-  PROGRAM_TYPE, TRAINING_TYPE, isProject, PROGRAM_STATUS, STEP_TYPE, LIBS, loadScript, downloadBlob, safeName, learningMinutes, ROLE_LABEL,
+  PROGRAM_TYPE, TRAINING_TYPE, isProject, PROGRAM_STATUS, STEP_TYPE, LIBS, loadScript, downloadBlob, safeName, learningMinutes, ROLE_LABEL, trackSaved,
 } from "../ui.js";
 import { loadWindowHosts, canTrack } from "../module-window.js";
 import { renderFormBuilder } from "./form-builder.js";
@@ -494,6 +494,7 @@ async function detailsTab(area, program, reload) {
     </form>`;
 
   const form = area.querySelector("form");
+  trackSaved(form, form.querySelector("[type=submit]"), { saved: true });
   form.addEventListener("submit", async (e) => {
     e.preventDefault();
     const errorBox = form.querySelector(".form-error");
@@ -604,6 +605,7 @@ async function welcomeTab(area, program, reload) {
   }));
 
   const form = area.querySelector("form");
+  trackSaved(form, form.querySelector("[type=submit]"), { saved: true });
   form.addEventListener("submit", async (e) => {
     e.preventDefault();
     const { error } = await sb.from("programs").update({
@@ -735,6 +737,7 @@ function stepCard(s, i, total) {
     s.step_type === "upload" && (s.max_files ?? 1) > 1 && `<span class="pill">Up To ${s.max_files} Files</span>`,
     s.step_type === "upload" && '<span class="pill teal">Checked By Trainer</span>',
     s.step_type === "resource" ? '<span class="pill">Extra (Not Counted)</span>' : !s.is_required && '<span class="pill">Optional</span>',
+    s.step_type === "ilt_session" && s.recording_url && `<span class="pill teal">${icons.play} Recording Added</span>`,
     s.delivery?.status === "needs_confirmation" && `<span class="pill warn" title="Open Attendance → View Teams Report to confirm">${icons.flag} Session Length Needs Confirmation</span>`,
     s.delivery && s.delivery.status !== "needs_confirmation" && `<span class="pill ${s.delivery.status === "matched" ? "good" : "teal"}">Delivered ${fmtMin(s.delivery.actual_minutes)}${s.delivery.status === "matched" ? "" : ` · ${esc(diffText(s.delivery.actual_minutes, s.delivery.scheduled_minutes))}${s.delivery.reason ? ` · ${esc(s.delivery.reason)}` : ""}`}</span>`,
   ].filter(Boolean);
@@ -772,6 +775,7 @@ function editStep(program, step, steps, reload) {
   const { form } = openModal({
     title: step ? "Edit Step" : "Add Step",
     wide: true,
+    saved: !!step,
     draft: `step:${program.id}:${step?.id ?? "new"}`,
     body: `
       <div class="two">
@@ -797,6 +801,10 @@ function editStep(program, step, steps, reload) {
         <label class="field">Session Starts <input class="input" type="datetime-local" name="session_start" value="${toLocalInput(s.session_start)}"></label>
         <label class="field">Session Ends <input class="input" type="datetime-local" name="session_end" value="${toLocalInput(s.session_end)}"></label>
       </div>
+      <label class="field" data-for="ilt_session">Recording Link <span class="hint">(Optional)</span>
+        <input class="input" name="recording_url" type="url" value="${esc(s.recording_url ?? "")}" placeholder="https://">
+        <span class="hint">Add it once the session is done (e.g. Stream or SharePoint). Learners who missed the session, or joined only part of it, can watch the recording and confirm it, and the session then counts toward their completion.</span>
+      </label>
       <div class="two">
         <label class="field">Available From
           <input class="input" type="datetime-local" name="unlock_at" value="${toLocalInput(s.unlock_at)}">
@@ -851,15 +859,20 @@ function editStep(program, step, steps, reload) {
         standard_minutes: ["module", "upload"].includes(type) && Number(f.standard_minutes.value) > 0 ? Math.round(Number(f.standard_minutes.value)) : null,
       };
       if (row.standard_minutes && row.standard_minutes > 6000) throw new Error("The standard duration can be up to 6000 minutes.");
+      // Recording (update 37): sent only when there is one, so saving works before the update is run
+      const recording = type === "ilt_session" ? f.recording_url.value.trim() : "";
+      if (recording && !/^https?:\/\//i.test(recording)) throw new Error("The recording link should start with https://");
+      if (recording || step?.recording_url) row.recording_url = recording || null;
 
       let stepId = step?.id;
+      const need37 = (error) => (/recording_url/.test(error.message) ? new Error("Run database update 37 first to add recordings.") : error);
       if (step) {
         const { error } = await sb.from("program_steps").update(row).eq("id", step.id);
-        if (error) throw error;
+        if (error) throw need37(error);
       } else {
         const position = Math.max(0, ...steps.map((x) => x.position)) + 1;
         const { data, error } = await sb.from("program_steps").insert({ ...row, program_id: program.id, position }).select("id").single();
-        if (error) throw error;
+        if (error) throw need37(error);
         stepId = data.id;
       }
 
@@ -894,7 +907,7 @@ function editStep(program, step, steps, reload) {
 async function markAttendance(program, step, reload) {
   const [{ data: enrolled, error }, { data: progress }, { data: teams }] = await Promise.all([
     sb.from("enrollments").select("id, learner:profiles(full_name, email), enrollment_exclusions(step_id)").eq("program_id", program.id),
-    sb.from("step_progress").select("enrollment_id, status").eq("step_id", step.id),
+    sb.from("step_progress").select("*").eq("step_id", step.id),
     sb.from("session_attendance").select("email, minutes, attended, required_minutes, imported_at").eq("step_id", step.id),
   ]);
   const { data: delivery } = await sb.from("session_delivery").select("status").eq("step_id", step.id).maybeSingle();
@@ -910,6 +923,8 @@ async function markAttendance(program, step, reload) {
     </div>`;
   if (error) return toast(error.message, "err");
   const attended = new Set((progress ?? []).filter((p) => p.status === "completed").map((p) => p.enrollment_id));
+  // Learners who caught up on the recording instead (update 37)
+  const watched = new Map((progress ?? []).filter((p) => p.status === "completed" && p.recording_confirmed_at).map((p) => [p.enrollment_id, p.recording_confirmed_at]));
   // Learners who had this session removed don't appear
   for (let i = enrolled.length - 1; i >= 0; i--) {
     if ((enrolled[i].enrollment_exclusions ?? []).some((x) => x.step_id === step.id)) enrolled.splice(i, 1);
@@ -934,9 +949,11 @@ async function markAttendance(program, step, reload) {
             ${teams?.length ? (() => { const r = teamsBy.get(String(e.learner.email ?? "").toLowerCase());
               const tr = r && tierOf(r.minutes, r.required_minutes);
               return r ? `<span class="pill ${tr.cls}" style="margin-left:auto">Teams: ${tr.label} · ${fmtMin(r.minutes)} (${tr.pct}%)</span>` : '<span class="pill crit" style="margin-left:auto">Teams: Absent · Did Not Join</span>'; })() : ""}
+            ${watched.has(e.id) ? `<span class="pill teal" style="margin-left:${teams?.length ? "6px" : "auto"}" title="Confirmed ${esc(fmtDateTime(watched.get(e.id)))}">${icons.play} Watched Recording</span>` : ""}
           </label>`).join("")}
       </div>` : `${teamsBar}<div class="empty"><div><strong>No Learners Enrolled</strong>Enroll learners on the Learners tab first. A Teams report imported now is kept, and people are marked attended when they're enrolled.</div></div>`,
     submitLabel: enrolled.length ? "Save Attendance" : "",
+    saved: true,
     cancelLabel: enrolled.length ? "Cancel" : "Close",
     onSubmit: async (f) => {
       const ticked = new Set([...f.querySelectorAll(".checklist input:checked")].map((c) => c.value));
@@ -1247,6 +1264,7 @@ async function customizeSteps(enrollment, steps, reload) {
       <p class="muted small" style="margin:0">Any progress already made on a removed step is kept, and comes back if you add the step again.</p>`
       : '<div class="empty"><div><strong>No Steps Yet</strong>Add steps on the Learning Journey tab first.</div></div>',
     submitLabel: steps.length ? "Save Steps" : "",
+    saved: true,
     cancelLabel: steps.length ? "Cancel" : "Close",
     onSubmit: async (f) => {
       const keep = new Set([...f.querySelectorAll(".checklist input[type=checkbox]:checked")].map((c) => c.value));
@@ -1378,9 +1396,10 @@ async function allowToFinish(enrollment, steps, exts, me, reload) {
   const finished = new Set((done ?? []).map((x) => x.step_id));
   const removed = new Set((enrollment.enrollment_exclusions ?? []).map((x) => x.step_id));
   const had = Object.fromEntries(exts.map((x) => [x.step_id, x]));
-  // Pending steps this learner has; live sessions can't be made up, so they aren't offered
-  const open = steps.filter((s) => !removed.has(s.id) && !finished.has(s.id) && s.step_type !== "ilt_session");
-  const missed = steps.filter((s) => !removed.has(s.id) && !finished.has(s.id) && s.step_type === "ilt_session");
+  // Pending steps this learner has. A live session can be made up only by watching its recording (update 37).
+  const canFinish = (s) => s.step_type !== "ilt_session" || !!s.recording_url;
+  const open = steps.filter((s) => !removed.has(s.id) && !finished.has(s.id) && canFinish(s));
+  const missed = steps.filter((s) => !removed.has(s.id) && !finished.has(s.id) && !canFinish(s));
   const until = exts.map((x) => x.until_date).sort().at(-1) ?? localDay(new Date(Date.now() + 7 * 864e5));
   const reason = exts.find((x) => x.reason)?.reason ?? "";
   const { form } = openModal({
@@ -1393,17 +1412,18 @@ async function allowToFinish(enrollment, steps, exts, me, reload) {
           <label class="check-row">
             <input type="checkbox" value="${s.id}" ${had[s.id] ? "checked" : ""}>
             <span class="step-icon mini">${stepIcon(s.step_type)}</span>
-            <span><strong>${s.position}. ${esc(s.title)}</strong><span class="muted">${esc(STEP_TYPE[s.step_type].short)}${s.is_required ? "" : " · Optional"}</span></span>
+            <span><strong>${s.position}. ${esc(s.title)}</strong><span class="muted">${esc(STEP_TYPE[s.step_type].short)}${s.step_type === "ilt_session" ? " · By Watching The Recording" : ""}${s.is_required ? "" : " · Optional"}</span></span>
           </label>`).join("")}
       </div>
       <div class="form-grid" style="margin-top:12px">
         <label class="field">Finish By <input class="input" type="date" name="until" value="${esc(until)}" min="${localDay()}" required></label>
         <label class="field">Reason <input class="input" name="reason" maxlength="300" value="${esc(reason)}" placeholder="e.g. Medical leave during the program"></label>
       </div>
-      ${missed.length ? `<p class="muted small" style="margin:10px 0 0">Live sessions aren't listed because they can't be made up (missed: ${esc(missed.map((s) => s.title).join(", "))}). If ${esc(name.split(" ")[0])} attended another way, use <b>Step Status</b> to mark it completed.</p>` : ""}
+      ${missed.length ? `<p class="muted small" style="margin:10px 0 0">Live sessions without a recording aren't listed (${esc(missed.map((s) => s.title).join(", "))}). Add a Recording Link to the step to offer it. If ${esc(name.split(" ")[0])} attended another way, use <b>Step Status</b> to mark it completed.</p>` : ""}
       <p class="muted small" style="margin:6px 0 0">${esc(name.split(" ")[0])} gets a reminder for these steps. Reports show them as <b>Finishing Late</b>, then <b>Completed Late</b> if they finish every required step.</p>`
-      : `<div class="empty"><div><strong>Nothing To Reopen</strong>${missed.length ? `Only live sessions are left (${esc(missed.map((s) => s.title).join(", "))}), and they can't be made up. If ${esc(name.split(" ")[0])} attended another way, use <b>Step Status</b> to mark it completed.` : `${esc(name.split(" ")[0])} has no pending steps.`}</div></div>`,
+      : `<div class="empty"><div><strong>Nothing To Reopen</strong>${missed.length ? `Only live sessions without a recording are left (${esc(missed.map((s) => s.title).join(", "))}). Add a Recording Link to the step to offer it. If ${esc(name.split(" ")[0])} attended another way, use <b>Step Status</b> to mark it completed.` : `${esc(name.split(" ")[0])} has no pending steps.`}</div></div>`,
     submitLabel: open.length ? "Save" : "",
+    saved: exts.some((x) => x.enrollment_id === enrollment.id),
     cancelLabel: open.length ? "Cancel" : "Close",
     onSubmit: async (f) => {
       const picked = [...f.querySelectorAll(".checklist input:checked")].map((c) => c.value);
@@ -1437,6 +1457,7 @@ function extendDeadline(program, enrollment, reload) {
       <input class="input" type="date" name="due" value="${esc(enrollment.due_date_override ?? "")}">
       <span class="hint">Leave empty to use the program due date.</span></label>`,
     submitLabel: "Save Deadline",
+    saved: !!enrollment.due_date_override,
     onSubmit: async (f) => {
       const { error } = await sb.from("enrollments").update({ due_date_override: f.due.value || null }).eq("id", enrollment.id);
       if (error) throw error;

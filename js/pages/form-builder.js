@@ -4,7 +4,7 @@
 //   #/programs/<program>/form/<step>
 import { sb } from "../supabase.js";
 import { brand,
-  esc, toast, openModal, icons, toLocalInput, fromLocalInput, QTYPE, LIKERT, LIBS, loadScript,
+  esc, toast, openModal, icons, toLocalInput, fromLocalInput, QTYPE, LIKERT, LIBS, loadScript, setSavedLook,
 } from "../ui.js";
 import { buildCrossword, gridCells, normWord } from "../crossword.js";
 
@@ -127,7 +127,10 @@ export async function renderFormBuilder(main, program, stepId) {
     </div>`;
   const box = main.querySelector("#fb");
   const saveBar = main.querySelector("[data-savebar]");
-  const markDirty = () => { dirty = true; saveBar.hidden = false; };
+  // The top Save button shows "Saved" until something changes
+  const topSave = main.querySelector(".top-actions [data-save]");
+  setSavedLook(topSave, true);
+  const markDirty = () => { dirty = true; saveBar.hidden = false; setSavedLook(topSave, false); };
 
   const settingsHtml = () => {
     const s = state.settings;
@@ -585,6 +588,7 @@ export async function renderFormBuilder(main, program, stepId) {
       savedIds.sections = keptS;
       dirty = false;
       saveBar.hidden = true;
+      setSavedLook(topSave, true);
       toast(isQuiz ? "Assessment saved." : "Survey saved.");
     } catch (err) {
       toast(`Couldn't save: ${err.message}`, "err");
@@ -592,7 +596,7 @@ export async function renderFormBuilder(main, program, stepId) {
       btns.forEach((b) => { b.disabled = false; });
     }
   };
-  main.querySelectorAll("[data-save]").forEach((b) => b.addEventListener("click", save));
+  main.querySelectorAll("[data-save]").forEach((b) => b.addEventListener("click", () => { if (!b.classList.contains("is-saved")) save(); }));
   main.querySelector(".back-link").addEventListener("click", (e) => {
     if (dirty && !confirm("You have unsaved changes. Leave without saving?")) e.preventDefault();
   });

@@ -201,6 +201,7 @@ export async function renderTasksDashboard(main, { me } = {}) {
         <p class="muted small" style="margin:8px 0 0">In hours: 0.5 = 30 minutes. Example: Philippines shift 9, unpaid lunch 1, paid break 0.5 = 7.5 h of work a day.</p>
         ${noMarket.length ? `<div class="notice" style="margin-top:10px">No market set for ${esc(noMarket.join(", "))}, so they use 8 h. Set it under People → Edit.</div>` : ""}`,
       submitLabel: isAdmin ? "Save" : "Done",
+      saved: true,
       cancelLabel: isAdmin ? "Cancel" : "",
       onSubmit: async (f) => {
         if (!isAdmin) return true;
