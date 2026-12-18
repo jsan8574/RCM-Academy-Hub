@@ -14,6 +14,12 @@ export function periodRange(p) {
   return [null, null];
 }
 
+// Archived programs (update 40): their hours still count, but their unfinished tasks
+// aren't open or overdue any more
+export const isArchived = (d, programId) => (d.programs ?? []).some((p) => p.id === programId && p.status === "archived");
+export const countsTask = (d, t) => !isOpen(t) || !isArchived(d, t.program_id);
+export const programLabel = (p) => `${p.title}${p.status === "archived" ? " (Archived)" : ""}`;
+
 // Programs that have tasks or time (the ones worth listing in the Program filter)
 export const usedPrograms = (d) => (d.programs ?? []).filter((p) =>
   (d.tasks ?? []).some((t) => t.program_id === p.id) || (d.time ?? []).some((e) => e.program_id === p.id));
@@ -44,7 +50,7 @@ export function hoursView(d, filters, { linked = true, tip = () => "" } = {}) {
   const name = Object.fromEntries(team.map((p) => [p.id, p.full_name]));
   const [from, to] = periodRange(filters.period);
   const inRange = (x) => (!from || x >= from) && (!to || x <= to);
-  const T = tasks.filter((t) => progName[t.program_id] !== undefined &&
+  const T = tasks.filter((t) => progName[t.program_id] !== undefined && countsTask(d, t) &&
     (!filters.program || t.program_id === filters.program) &&
     (!filters.person || (filters.person === "none" ? !t.owner_id : t.owner_id === filters.person)));
   const E = time.filter((e) => progName[e.program_id] !== undefined &&
@@ -166,7 +172,7 @@ export function hoursView(d, filters, { linked = true, tip = () => "" } = {}) {
     ${progRows.length ? `<div class="table-wrap"><table class="data">
       <thead><tr><th>Program</th>${TASK_STATUS.map((s) => `<th>${s}</th>`).join("")}<th>Overdue</th><th>Hours ${esc(PERIODS[filters.period])}</th></tr></thead>
       <tbody>${progRows.map((r) => `<tr>
-        <td>${link(r.p.id, `<b>${esc(r.p.title)}</b>`)}</td>
+        <td>${link(r.p.id, `<b>${esc(r.p.title)}</b>`)}${r.p.status === "archived" ? ' <span class="muted small">· Archived</span>' : ""}</td>
         ${TASK_STATUS.map((s) => `<td>${r.c[s] ? link(r.p.id, r.c[s], "link-btn dark", s) : '<span class="muted">0</span>'}</td>`).join("")}
         <td>${r.overdue ? link(r.p.id, `<span class="pill crit">${r.overdue}</span>`, "", "overdue") : '<span class="muted">0</span>'}</td>
         <td data-sort="${r.h}">${fmtH(r.h)}</td></tr>`).join("")}</tbody></table></div>`

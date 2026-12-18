@@ -40,7 +40,7 @@ const PROJECT_EFFECT = {
   live: "The project is under way.",
   on_hold: "The project is paused. Tasks and hours stay as they are.",
   completed: "The project is marked completed. Tasks and hours stay on Tasks & Hours.",
-  archived: "The project leaves the Programs list (choose All to see it) and the Tasks & Hours dashboard. Nothing is deleted.",
+  archived: "The project leaves the Programs list (choose All to see it). Its hours still count on Tasks & Hours; unfinished tasks no longer show as open. Nothing is deleted.",
 };
 
 // Which status buttons to offer, and what each change means for learners

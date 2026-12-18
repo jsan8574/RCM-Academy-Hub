@@ -2,7 +2,7 @@
 // (report.html#<key>). No sign-in. The database returns only that program's data.
 import { SUPABASE_URL, SUPABASE_KEY } from "./config.js";
 import { esc, icons, LIKERT, PROGRAM_STATUS, PROGRAM_TYPE, STEP_TYPE } from "./ui.js";
-import { PERIODS, hoursView, usedPrograms } from "./hours-view.js";
+import { PERIODS, hoursView, usedPrograms, programLabel } from "./hours-view.js";
 
 const root = document.getElementById("root");
 const DAY = 86400000;
@@ -168,7 +168,7 @@ function renderHours(d) {
         </div>
       </details>
       <div class="filter-bar" style="margin-top:14px"><div class="filter-chips">
-        ${used.length > 1 ? `<select class="chip-select" data-hf="program" aria-label="Program"><option value="">All Programs</option>${used.map((p) => `<option value="${p.id}">${esc(p.title)}</option>`).join("")}</select>` : ""}
+        ${used.length > 1 ? `<select class="chip-select" data-hf="program" aria-label="Program"><option value="">All Programs</option>${used.map((p) => `<option value="${p.id}">${esc(programLabel(p))}</option>`).join("")}</select>` : ""}
         <select class="chip-select" data-hf="person" aria-label="Person"><option value="">Everyone</option>${(d.team ?? []).filter((p) => p.is_active).map((p) => `<option value="${p.id}">${esc(p.full_name)}</option>`).join("")}<option value="none">Unassigned</option></select>
       </div></div>
       <div data-hours style="margin-top:12px"></div>

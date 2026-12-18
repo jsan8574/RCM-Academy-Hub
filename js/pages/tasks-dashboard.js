@@ -5,7 +5,7 @@ import { sb } from "../supabase.js";
 import { esc, icons, openModal, toast, MARKETS, LIBS, loadScript, safeName } from "../ui.js";
 import { fmtDay, today, workDays } from "../task-dates.js";
 import { isOpen, isOverdue, setTaskView } from "./program-tasks.js";
-import { PERIODS, hoursView, usedPrograms, workHoursFor, periodRange, TIME_OFF } from "../hours-view.js";
+import { PERIODS, hoursView, usedPrograms, workHoursFor, periodRange, TIME_OFF, countsTask, programLabel } from "../hours-view.js";
 import { shareHoursReport } from "./report-link.js";
 
 const filters = { period: "month", program: "", person: "" };
@@ -28,7 +28,7 @@ export async function renderTasksDashboard(main, { me } = {}) {
     sb.from("program_tasks").select("*"),
     sb.from("task_time").select("*"),
     sb.from("profiles").select("id, full_name, role, is_active, market").in("role", ["admin", "ld"]).order("full_name"),
-    sb.from("programs").select("id, title, status, start_date, task_session_date").neq("status", "archived").order("title"),
+    sb.from("programs").select("id, title, status, start_date, task_session_date").order("title"),   // archived too: their hours still count
     sb.from("session_delivery").select("*, step:program_steps(id, title, program_id, session_start)"),
   ]);
   // Each person's own holidays, and work hours per market (update 34; empty until it's run)
@@ -53,7 +53,7 @@ export async function renderTasksDashboard(main, { me } = {}) {
 
   const used = usedPrograms(data);
   const progSel = main.querySelector('[data-f="program"]');
-  progSel.insertAdjacentHTML("beforeend", used.map((p) => `<option value="${p.id}">${esc(p.title)}</option>`).join(""));
+  progSel.insertAdjacentHTML("beforeend", used.map((p) => `<option value="${p.id}">${esc(programLabel(p))}</option>`).join(""));
   const personSel = main.querySelector('[data-f="person"]');
   personSel.insertAdjacentHTML("beforeend", (team ?? []).filter((p) => p.is_active).map((p) => `<option value="${p.id}">${esc(p.full_name)}</option>`).join("") + '<option value="none">Unassigned</option>');
   if (!used.some((p) => p.id === filters.program)) filters.program = "";
@@ -72,7 +72,7 @@ export async function renderTasksDashboard(main, { me } = {}) {
     if (p) { filters.person = p.dataset.person; personSel.value = filters.person; draw(); }
     const k = e.target.closest("[data-kpi]");
     if (k) {
-      const list = (k.dataset.kpi === "overdue" ? tasks.filter(isOverdue) : tasks.filter(isOpen))
+      const list = (k.dataset.kpi === "overdue" ? tasks.filter(isOverdue) : tasks.filter(isOpen)).filter((t) => countsTask(data, t))
         .filter((t) => (!filters.program || t.program_id === filters.program));
       const first = list[0];
       if (filters.program || (first && list.every((t) => t.program_id === first.program_id))) {
