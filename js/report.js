@@ -36,7 +36,7 @@ const DEF = {
   present: "Learners whose attendance is confirmed: they stayed 75% or more of the session (Teams report), or a trainer marked them present.",
   partial: "Learners who stayed 25–74% of the session. The trainer records a short reason for each, such as joining late or leaving early.",
   absent: "Learners who didn't join, or stayed under 25% of the session.",
-  learnerTime: "The learners' time in the session added up, from the Teams reports.",
+  learnerTime: "Every learner's time in the session added up, from the Teams reports. It isn't the session length: 6 learners who each stayed 1.5 hours add up to 9 hours.",
   responses: "Learners who submitted the survey, out of the active learners it is assigned to. Answers are shown without names.",
   rating: "The average star rating, from 1 (lowest) to 5 (highest).",
   agree: "The share of answers that were Agree or Strongly Agree.",
@@ -251,7 +251,7 @@ function legendSection(d, showLearners) {
             <p class="muted small">A trainer can also mark a step completed for a learner, for example after an offline session.</p></div>` : ""}
         ${(d.sessions ?? []).length ? `
           <div><h3>Live Session Attendance</h3>${defs([["Present", DEF.present], ["Partial", DEF.partial], ["Absent", DEF.absent],
-            ["Attendance Rate", DEF.attendRate], ["Learner Time", DEF.learnerTime]])}</div>` : ""}
+            ["Attendance Rate", DEF.attendRate], ["Total Learner Time", DEF.learnerTime]])}</div>` : ""}
         ${(d.assessments ?? []).length ? `
           <div><h3>Assessment Results</h3>${defs([["Passed", DEF.aPassed], ["Average Score", DEF.aScore], ["First-Try Pass", DEF.aFirstTry],
             ["Still To Pass", DEF.aStill], ["Answered Correctly", DEF.aQuestion]])}</div>` : ""}
@@ -499,18 +499,18 @@ function attendanceSection(d) {
         ${kpi("Attendance Rate", DEF.attendRate, `<b>${pct(present, seats)}%</b><span class="muted small">${present} of ${seats} seats present${caughtUp ? ` · ${caughtUp} caught up on the recording` : ""}</span>`, "accent")}
         ${kpi("Partial Attendance", DEF.partial, `<b>${partial}</b><span class="muted small">${partial ? `${pct(partial, seats)}% of seats` : "none"}</span>`, partial ? "warn" : "")}
         ${kpi("Absent", DEF.absent, `<b>${absent}</b><span class="muted small">${pct(absent, seats)}% of seats</span>`, absent ? "warn" : "")}
-        ${kpi("Learner Time", DEF.learnerTime, `<b>${fmtMin(sum("minutes"))}</b><span class="muted small">across all sessions</span>`)}
+        ${kpi("Total Learner Time", DEF.learnerTime, `<b>${fmtMin(sum("minutes"))}</b><span class="muted small">all learners' time added up</span>`)}
       </div>
       ${Object.keys(reasons).length ? `<div class="reason-chips"><span class="muted small">Partial attendance reasons:</span>${Object.entries(reasons).sort((a, b) => b[1] - a[1])
         .map(([r, n]) => `<span class="pill ${r === "No Reason Yet" ? "" : "warn"}">${esc(r)}: ${n}</span>`).join("")}</div>` : ""}
       <div class="table-wrap"><table class="data">
-        <thead><tr><th>Session</th>${th("Present", DEF.present)}${th("Partial", DEF.partial)}${th("Absent", DEF.absent)}${th("Learner Time", DEF.learnerTime)}<th>Partial And Absent Learners</th></tr></thead>
+        <thead><tr><th>Session</th>${th("Present", DEF.present)}${th("Partial", DEF.partial)}${th("Absent", DEF.absent)}${th("Total Learner Time", DEF.learnerTime)}<th>Partial And Absent Learners</th></tr></thead>
         <tbody>${S.map((x) => `<tr>
           <td class="name"><strong>${esc(x.title)}</strong><span>${esc(when(x))}${x.has_report ? "" : " · No Teams report yet"}</span></td>
           <td data-sort="${x.present}">${meter(pct(x.present, x.assigned))} <span class="muted small">${x.present} of ${x.assigned}</span></td>
           <td data-sort="${x.partial}">${x.partial ? `<b>${x.partial}</b>` : '<span class="muted">0</span>'}</td>
           <td data-sort="${x.absent}">${x.absent ? `<b>${x.absent}</b>` : '<span class="muted">0</span>'}</td>
-          <td data-sort="${x.minutes}">${x.has_report ? fmtMin(Number(x.minutes)) : '<span class="muted">–</span>'}</td>
+          <td data-sort="${x.minutes}">${x.has_report ? `${fmtMin(Number(x.minutes))}${Number(x.present) + Number(x.partial) > 1 ? `<div class="muted small">${Number(x.present) + Number(x.partial)} learners × about ${fmtMin(Math.round(Number(x.minutes) / (Number(x.present) + Number(x.partial))))}</div>` : ""}` : '<span class="muted">–</span>'}</td>
           <td class="who">${(x.partial_people ?? []).map((p) => `<div><b>${esc(p.name)}</b> <span class="muted small">Partial · ${fmtMin(Number(p.minutes))} · ${esc(p.reason)}</span></div>`).join("")}
             ${(x.absent_people ?? []).length ? `<div><span class="muted small">Absent: ${esc(x.absent_people.join(", "))}</span></div>` : ""}
             ${(x.recording_people ?? []).length ? `<div><span class="muted small">Watched the recording instead: ${esc(x.recording_people.join(", "))}</span></div>` : ""}

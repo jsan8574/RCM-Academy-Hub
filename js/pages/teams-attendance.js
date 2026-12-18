@@ -450,7 +450,7 @@ export async function showTeamsReport(program, step, after) {
   const partial = list.filter(({ c }) => c.kind === "partial");
   const missingWhy = partial.filter(({ p }) => !why.get(p.email)?.reason).length;
   const enrolledIn = list.filter(({ c }) => c.e).length;
-  const timeBox = `<div><span>Learner Time</span><b>${fmtMin(learnerTime(list))}</b><em>${enrolledIn} enrolled learner${enrolledIn === 1 ? "" : "s"} · ${partial.length} partial</em></div>`;
+  const timeBox = `<div><span>Total Learner Time</span><b>${fmtMin(learnerTime(list))}</b><em>${enrolledIn} enrolled learner${enrolledIn === 1 ? "" : "s"} · ${partial.length} partial</em></div>`;
 
   const { form } = openModal({
     title: `Teams Report: ${step.title}`,
