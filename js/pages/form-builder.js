@@ -124,7 +124,7 @@ export async function renderFormBuilder(main, program, stepId) {
       </div>
     </header>
     <div id="fb"></div>
-    <div class="save-bar" data-savebar hidden>
+    <div class="save-bar docked" data-savebar hidden>
       <span>You have unsaved changes.</span>
       <button class="btn primary" data-save>Save Changes</button>
     </div>`;
@@ -138,7 +138,7 @@ export async function renderFormBuilder(main, program, stepId) {
   const settingsHtml = () => {
     const s = state.settings;
     return `
-      <section class="card fb-settings">
+      <section class="fb-settings">
         <div class="card-head"><h2>Settings</h2></div>
         <div class="form-grid">
           <label class="field span-2">Instructions For Learners
@@ -232,7 +232,7 @@ export async function renderFormBuilder(main, program, stepId) {
     if (q.qtype === "truefalse") {
       return `<div class="fb-options">${["True", "False"].map((o, oi) => `
         <label class="fb-option"><input type="radio" name="c-${si}-${qi}" data-correct="${oi}" ${q.correct[0] === oi ? "checked" : ""}> <span>${o}</span></label>`).join("")}
-        <span class="hint">Select the correct answer.</span></div>`;
+        <span class="hint until-picked">Select the correct answer.</span></div>`;
     }
     if (q.qtype === "short") {
       return isQuiz ? `<label class="field">Accepted Answers
@@ -248,8 +248,10 @@ export async function renderFormBuilder(main, program, stepId) {
             <input class="input" data-opt="${oi}" value="${esc(o)}" placeholder="Choice ${oi + 1}">
             <button type="button" class="btn sm ghost icon" data-act="del-opt" data-o="${oi}" ${q.options.length <= 2 ? "disabled" : ""} aria-label="Remove choice">×</button>
           </div>`).join("")}
-        ${q.options.length < MAX_CHOICES ? '<button type="button" class="link-btn dark" data-act="add-opt">+ Add Choice</button>' : ""}
-        ${isQuiz ? `<span class="hint">${multi ? "Tick every correct answer. Learners must pick all of them to earn the points." : "Select the correct answer."}</span>` : ""}
+        <div class="fb-option-foot">
+          ${q.options.length < MAX_CHOICES ? '<button type="button" class="link-btn dark" data-act="add-opt">+ Add Choice</button>' : ""}
+          ${isQuiz ? `<span class="hint ${multi ? "" : "until-picked"}">${multi ? "Tick every correct answer. Learners must pick all of them to earn the points." : "Select the correct answer."}</span>` : ""}
+        </div>
       </div>`;
     }
     // Survey scales: show what learners will see
@@ -289,8 +291,8 @@ export async function renderFormBuilder(main, program, stepId) {
           <button type="button" class="btn sm ghost icon danger" data-act="q-del" aria-label="Delete question">${icons.trash}</button>
         </span>
       </div>
-      <textarea class="input prose short" data-qf="question" placeholder="Type the question">${esc(q.question)}</textarea>
-      <input class="input fb-desc" data-qf="description" value="${esc(q.description)}" placeholder="Optional hint shown under the question">
+      <textarea class="input prose short fb-question" data-qf="question" rows="1" aria-label="Question ${number}" placeholder="Type the question">${esc(q.question)}</textarea>
+      <input class="input fb-desc" data-qf="description" value="${esc(q.description)}" placeholder="Add a hint (optional)" aria-label="Hint shown under the question">
       ${imageEditor(q)}
       ${choiceEditor(q, si, qi)}
     </div>`;
@@ -305,7 +307,7 @@ export async function renderFormBuilder(main, program, stepId) {
         <button type="button" class="text-btn" data-latest>${icons.copy} Use Latest Survey Questions</button></div>` : ""}
       <div class="fb-summary"><span>${total} Question${total === 1 ? "" : "s"}</span>${isQuiz ? `<span>${points} Total Point${points === 1 ? "" : "s"}</span>` : ""}<span>${state.sections.length} Section${state.sections.length === 1 ? "" : "s"}</span></div>
       ${state.sections.map((sec, si) => `
-        <section class="card fb-section" data-s="${si}">
+        <section class="fb-section" data-s="${si}">
           <div class="fb-section-head">
             <span class="fb-section-tag">Section ${si + 1}</span>
             ${isQuiz && state.settings.total_items !== "" ? `<label class="fb-ask">Ask <input class="input" type="number" min="0" max="${sec.questions.length}" data-ask value="${sec.ask ?? sec.questions.length}"> of ${sec.questions.length}</label>` : ""}
@@ -320,9 +322,9 @@ export async function renderFormBuilder(main, program, stepId) {
           <div class="fb-questions">
             ${sec.questions.map((q, qi) => questionHtml(q, si, qi, ++n)).join("") || '<div class="empty small-empty"><div>No questions in this section yet.</div></div>'}
           </div>
-          <button type="button" class="btn" data-act="add-q">${icons.plus} Add Question</button>
+          <button type="button" class="text-btn fb-add" data-act="add-q">${icons.plus} Add Question</button>
         </section>`).join("")}
-      <button type="button" class="btn add-section" data-act="add-s">${icons.plus} Add Section</button>`;
+      <button type="button" class="text-btn fb-add add-section" data-act="add-s">${icons.plus} Add Section</button>`;
     drawPoolNote();
     showImages(box);
   };
