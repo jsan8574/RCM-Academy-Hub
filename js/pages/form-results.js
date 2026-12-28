@@ -4,6 +4,7 @@
 import { sb } from "../supabase.js";
 import { brand, esc, toast, openModal, icons, fmtDate, fmtDateTime, QTYPE, LIKERT, LIBS, loadScript, safeName, downloadBlob } from "../ui.js";
 import { reviewItems, reviewPdf, reviewFileName, loadPdfLib } from "../answer-review.js";
+import { imageData } from "../question-image.js";
 
 export async function renderFormResults(main, program, stepId, me) {
   main.innerHTML = '<div class="empty" style="margin-top:24px"><div>Loading…</div></div>';
@@ -187,13 +188,15 @@ async function assessmentResults({ main, program, step, questions, sections, enr
   });
 
   // Answer sheets as PDF: one learner, or everyone in a ZIP
+  let pictures = null;   // question images, loaded once
+  const loadPictures = async () => { pictures ??= await imageData(questions.map((q) => q.image_path)); };
   const pdfFor = (Pdf, r) => {
     const s2 = sheet(r);
     return s2 && reviewPdf(Pdf, { programTitle: program.title, stepTitle: step.title, learner: r.e.learner.full_name, email: r.e.learner.email,
-      attempt: s2.attempt, items: s2.items, platform: brand.platform });
+      attempt: s2.attempt, items: s2.items, platform: brand.platform, images: pictures });
   };
   async function downloadOne(r) {
-    const Pdf = await loadPdfLib();
+    const [Pdf] = await Promise.all([loadPdfLib(), loadPictures()]);
     pdfFor(Pdf, r)?.save(reviewFileName(r.e.learner.full_name, step.title));
   }
   main.querySelector("[data-pdfall]").addEventListener("click", async (ev) => {
@@ -202,7 +205,7 @@ async function assessmentResults({ main, program, step, questions, sections, enr
     if (!list.length) { toast("No submitted answers to download yet.", "err"); return; }
     btn.disabled = true;
     try {
-      const [Pdf] = await Promise.all([loadPdfLib(), loadScript(LIBS.jszip)]);
+      const [Pdf] = await Promise.all([loadPdfLib(), loadScript(LIBS.jszip), loadPictures()]);
       const zip = new window.JSZip();
       for (const r of list) zip.file(reviewFileName(r.e.learner.full_name, step.title), pdfFor(Pdf, r).output("blob"));
       downloadBlob(await zip.generateAsync({ type: "blob" }), `${safeName(step.title)} - All Answers.zip`);

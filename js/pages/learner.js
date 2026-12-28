@@ -9,6 +9,7 @@
 //   #/preview/<learner id>/<program>/... as an enrolled learner, with their real progress
 import { sb } from "../supabase.js";
 import { recordingLinks, brand, team, esc, toast, openModal, icons, stepIcon, fmtDate, fmtDateTime, PROGRAM_TYPE, STEP_TYPE, LIKERT } from "../ui.js";
+import { imageHtml, showImages } from "../question-image.js";
 import { newMessage } from "./messages.js";
 import { startSecureTest, enterFullScreen, secureRulesHtml, MAX_EXITS } from "../secure-test.js";
 import { matchingBody, wireMatching, readMatching, fillMatching, crosswordBody, wireCrossword, readCrossword, fillCrossword } from "../question-kinds.js";
@@ -1031,7 +1032,7 @@ async function loadForm(stepId) {
   const [{ data: step }, { data: sections }, { data: questions }] = await Promise.all([
     sb.from("program_steps").select("*").eq("id", stepId).maybeSingle(),
     sb.from("form_sections").select("*").eq("step_id", stepId).order("position"),
-    sb.from("assessment_questions").select("id, section_id, position, qtype, question, description, options, points, required, match_choices, layout").eq("step_id", stepId).order("position"),
+    sb.from("assessment_questions").select("*").eq("step_id", stepId).order("position"),
   ]);
   const sectionOrder = Object.fromEntries((sections ?? []).map((s) => [s.id, s.position]));
   const sorted = (questions ?? []).slice().sort((a, b) =>
@@ -1091,6 +1092,7 @@ function questionField(q, n, { order = null, readonly = false } = {}) {
       <div class="q-title" id="qt-${q.id}"><span class="q-no">${n}</span> <span>${esc(q.question)}${q.required ? ' <span class="req" title="Required">*</span>' : ""}</span>
         ${q.points != null && q.points !== 0 && ["single", "multi", "truefalse", "short", "matching", "crossword"].includes(q.qtype) ? `<span class="q-pts">${Number(q.points)} pt${Number(q.points) === 1 ? "" : "s"}</span>` : ""}</div>
       ${q.description ? `<p class="muted small q-hint">${esc(q.description)}</p>` : ""}
+      ${imageHtml(q.image_path, `Image for question ${n}`)}
       ${body}
       <div class="q-error" hidden>This question is required.</div>
     </div>`;
@@ -1314,6 +1316,7 @@ function takeQuiz(main, step, sections, questions, attempt, back) {
     answeredEl.textContent = `${Object.keys(a).length} of ${ordered.length} answered`;
     if (storeKey) try { localStorage.setItem(storeKey, JSON.stringify(a)); } catch { /* private window */ }
   };
+  showImages(form);
   wireMatching(form);
   wireCrossword(form, ordered);
   if (storeKey) try { fillAnswers(form, ordered, JSON.parse(localStorage.getItem(storeKey) ?? "{}")); } catch { /* nothing saved */ }

@@ -443,7 +443,7 @@ section.gate { border-color: var(--teal-400); box-shadow: 0 0 0 3px rgba(79, 179
 body.no-scroll { overflow: hidden; }
 
 .assessment { max-width: 760px; }
-.question { border: 1px solid var(--line); margin: 0; display: grid; gap: 8px; }
+.question { border: 1px solid var(--line); margin: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
 .question .q-title { font-weight: 600; font-size: 15px; margin-bottom: 6px; display: flex; gap: 10px; }
 .q-no { flex: none; display: grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; background: var(--navy-800); color: #fff; font-size: 12px; }
 /* Answer choices: plain rows (radio/checkbox + text), no boxes */
@@ -1743,3 +1743,24 @@ table.data tr.editing td { background: var(--primary-50); }
 .btn.rec-seen::after { content: "✓"; margin-left: 2px; font-weight: 700; color: var(--good, #2f6e31); }
 .btn.primary.rec-seen::after { color: inherit; opacity: .85; }
 div.field { display: flex; flex-direction: column; gap: 5px; font-size: 12px; font-weight: 600; color: var(--ink-2); }
+
+/* Images in assessment questions */
+.q-img { margin: 0; display: grid; gap: 4px; justify-items: start; }
+.q-img img { display: block; max-width: 100%; max-height: 340px; border: 1px solid var(--line); border-radius: 6px; background: #fff; }
+.q-img.ready img { cursor: zoom-in; }
+.q-img.ready:has([data-qimg-size][hidden]) img { cursor: default; }
+.q-img.big { justify-self: stretch; min-width: 0; overflow-x: auto; }
+.q-img.big img { max-height: none; max-width: none; width: min(max(180%, 1000px), var(--nw, 100%)); cursor: zoom-out; }
+.q-img.big [data-qimg-size] { position: sticky; left: 0; }
+.rvw-questions .q-img, .rv-q .q-img { margin: 6px 0; }
+.fb-image { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; justify-items: start; }
+.fb-image .q-img img { max-height: 200px; }
+.fb-image .q-img.big img { max-height: none; }
+.fb-image .text-btn { cursor: pointer; }
+.fb-image-actions { display: flex; flex-wrap: wrap; gap: 4px 16px; }
+.redact .modal-body { gap: 10px; }
+.redact-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; }
+.redact-tools [data-count] { margin-left: auto; }
+.redact-view { overflow: auto; max-height: 56vh; border: 1px solid var(--line-strong); border-radius: 6px; background: var(--neutral-bg); }
+.redact-view canvas { display: block; max-width: 100%; margin: 0 auto; cursor: crosshair; touch-action: none; }
+.redact-ok { font-weight: 600; }

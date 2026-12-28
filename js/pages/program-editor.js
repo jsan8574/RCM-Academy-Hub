@@ -6,6 +6,7 @@ import { brand, team,
 } from "../ui.js";
 import { loadWindowHosts, canTrack } from "../module-window.js";
 import { renderFormBuilder } from "./form-builder.js";
+import { imagesInSteps, removeImages } from "../question-image.js";
 import { exportProgramWorkbook } from "../program-export.js";
 import { renderFormResults } from "./form-results.js";
 import { tasksTab } from "./program-tasks.js";
@@ -188,8 +189,11 @@ function deleteProgram(program) {
     onSubmit: async (f) => {
       if (f.confirm.value.trim() !== "DELETE") throw new Error("Type DELETE in capitals to confirm.");
       if (program.welcome_video_path) await sb.storage.from(VIDEO_BUCKET).remove([program.welcome_video_path]);
+      const { data: steps } = await sb.from("program_steps").select("id").eq("program_id", program.id);
+      const images = await imagesInSteps((steps ?? []).map((s) => s.id));
       const { error } = await sb.from("programs").delete().eq("id", program.id);
       if (error) throw error;
+      await removeImages(images);
       toast("Program deleted.");
       location.hash = "#/programs";
     },
@@ -253,6 +257,7 @@ function duplicateProgram(program, me) {
             id, step_id: newStep.id, section_id: sectionIds[q.section_id] ?? null, position: q.position, qtype: q.qtype,
             question: q.question, description: q.description, options: q.options, points: q.points, required: q.required,
             ...(q.match_choices || q.layout ? { match_choices: q.match_choices ?? null, layout: q.layout ?? null } : {}),
+            ...(q.image_path ? { image_path: q.image_path } : {}),
           };
         });
         if (questionRows.length) await sb.from("assessment_questions").insert(questionRows);
@@ -1051,8 +1056,10 @@ function deleteStep(step, reload) {
     submitLabel: "Delete Step",
     danger: true,
     onSubmit: async () => {
+      const images = await imagesInSteps([step.id]);
       const { error } = await sb.from("program_steps").delete().eq("id", step.id);
       if (error) throw error;
+      await removeImages(images);
       toast("Step deleted.");
       reload();
     },

@@ -7,6 +7,7 @@ import { brand,
   esc, toast, openModal, icons, toLocalInput, fromLocalInput, QTYPE, LIKERT, LIBS, loadScript, setSavedLook,
 } from "../ui.js";
 import { buildCrossword, gridCells, normWord } from "../crossword.js";
+import { imageHtml, showImages, redactImage, uploadImage, removeImages, imageProblem } from "../question-image.js";
 
 const uid = () => crypto.randomUUID();
 const MAX_CHOICES = 10;
@@ -56,7 +57,8 @@ export async function renderFormBuilder(main, program, stepId) {
     if (Array.isArray(k.correct)) return k.correct;
     return k.correct_option != null ? [k.correct_option] : [];
   };
-  const toQ = (q) => {
+  const toQ = (q) => ({ ...fieldsOf(q), image: q.image_path ? { path: q.image_path } : null });
+  const fieldsOf = (q) => {
     const key = keyOf(q);
     if (q.qtype === "matching") {
       const defs = q.match_choices ?? [];
@@ -95,7 +97,8 @@ export async function renderFormBuilder(main, program, stepId) {
     (sec ? sec.questions : loose).push(toQ(q));
   }
   if (loose.length || !state.sections.length) state.sections.unshift({ id: null, title: "", description: "", ask: null, questions: loose });
-  const savedIds = { sections: new Set((sections ?? []).map((s) => s.id)), questions: new Set((questions ?? []).map((q) => q.id)) };
+  const savedIds = { sections: new Set((sections ?? []).map((s) => s.id)), questions: new Set((questions ?? []).map((q) => q.id)),
+    images: new Set((questions ?? []).map((q) => q.image_path).filter(Boolean)) };
   let dirty = false;
 
   const newQuestion = (qtype = isQuiz ? "single" : "rating") => ({
@@ -256,6 +259,20 @@ export async function renderFormBuilder(main, program, stepId) {
     return `<div class="fb-preview"><span class="fake-input">${q.qtype === "paragraph" ? "Long answer text" : "Short answer text"}</span></div>`;
   };
 
+  // One image per question. Patient information is blacked out before it is added.
+  const imageEditor = (q) => {
+    if (!isQuiz) return "";
+    const pick = (label, icon) => `<label class="text-btn" tabindex="0" role="button">${icon} ${label}<input type="file" accept="image/png,image/jpeg,image/webp" data-image hidden></label>`;
+    if (!q.image) return `<div class="fb-image">${pick("Add Image", icons.image)}</div>`;
+    return `<div class="fb-image">
+      ${q.image.url ? `<figure class="q-img"><img src="${esc(q.image.url)}" alt="Image for this question"></figure>` : imageHtml(q.image.path)}
+      <div class="fb-image-actions">
+        <button type="button" class="text-btn" data-redact>${icons.edit} Black Out More</button>
+        ${pick("Replace", icons.upload)}
+        <button type="button" class="text-btn" data-act="del-image">${icons.trash} Remove</button>
+      </div></div>`;
+  };
+
   const questionHtml = (q, si, qi, number) => `
     <div class="fb-q" data-s="${si}" data-q="${qi}">
       <div class="fb-q-head">
@@ -274,6 +291,7 @@ export async function renderFormBuilder(main, program, stepId) {
       </div>
       <textarea class="input prose short" data-qf="question" placeholder="Type the question">${esc(q.question)}</textarea>
       <input class="input fb-desc" data-qf="description" value="${esc(q.description)}" placeholder="Optional hint shown under the question">
+      ${imageEditor(q)}
       ${choiceEditor(q, si, qi)}
     </div>`;
 
@@ -306,6 +324,7 @@ export async function renderFormBuilder(main, program, stepId) {
         </section>`).join("")}
       <button type="button" class="btn add-section" data-act="add-s">${icons.plus} Add Section</button>`;
     drawPoolNote();
+    showImages(box);
   };
 
   // Total Items: what each learner gets, and the suggested split per section
@@ -398,6 +417,28 @@ export async function renderFormBuilder(main, program, stepId) {
     markDirty();
   });
 
+  // Add, replace or black out more of a question's image
+  const editImage = async (q, source) => {
+    try {
+      await redactImage(source, (image) => { q.image = image; markDirty(); draw(); });
+    } catch (err) { toast(err.message, "err"); }
+  };
+  box.addEventListener("change", (e) => {
+    if (!e.target.matches("[data-image]")) return;
+    const file = e.target.files[0];
+    e.target.value = "";
+    if (file) editImage(locate(e.target).q, file);
+  });
+  box.addEventListener("click", (e) => {
+    const b = e.target.closest("[data-redact]");
+    if (!b) return;
+    const { q } = locate(b);
+    editImage(q, q.image.blob ?? q.image.path);
+  });
+  box.addEventListener("keydown", (e) => {
+    if ((e.key === "Enter" || e.key === " ") && e.target.matches("label.text-btn")) { e.preventDefault(); e.target.querySelector("input").click(); }
+  });
+
   const updateSummary = () => {
     const points = state.sections.reduce((a, s) => a + s.questions.reduce((b, q) => b + (Number(q.points) || 0), 0), 0);
     const el = box.querySelector(".fb-summary span:nth-child(2)");
@@ -428,6 +469,7 @@ export async function renderFormBuilder(main, program, stepId) {
     }
     if (act === "q-copy") sec.questions.splice(qi + 1, 0, { ...structuredClone(q), id: null });
     if (act === "q-del") sec.questions.splice(qi, 1);
+    if (act === "del-image") q.image = null;
     if (act === "add-opt") q.options.push("");
     if (act === "add-pair" || act === "del-pair") {
       const before = q.pairs.length;
@@ -507,6 +549,12 @@ export async function renderFormBuilder(main, program, stepId) {
     const btns = main.querySelectorAll("[data-save]");
     btns.forEach((b) => { b.disabled = true; });
     try {
+      // New images first, so a question never points at a picture that isn't there
+      const all = state.sections.flatMap((sec) => sec.questions);
+      for (const q of all) if (q.image?.blob && !q.image.path) q.image.path = await uploadImage(program.department_id, q.image.blob);
+      const images = new Set(all.map((q) => q.image?.path).filter(Boolean));
+      const withImages = images.size > 0 || savedIds.images.size > 0;
+
       const s = state.settings;
       const { error: stepErr } = await sb.from("program_steps").update({
         description: s.description.trim() || null,
@@ -566,6 +614,7 @@ export async function renderFormBuilder(main, program, stepId) {
             id: q.id, step_id: step.id, section_id: sec.id, position: pos, qtype: q.qtype,
             question: q.question.trim(), description: q.description.trim() || null, options,
             points: isQuiz ? Number(q.points) || 0 : 0, required: !!q.required, match_choices: matchChoices, layout,
+            ...(withImages ? { image_path: q.image?.path ?? null } : {}),
           });
           if (isQuiz) keyRows.push({ question_id: q.id, correct, correct_option: typeof correct[0] === "number" ? correct[0] : null });
         }
@@ -573,7 +622,7 @@ export async function renderFormBuilder(main, program, stepId) {
       let r = await sb.from("form_sections").upsert(sectionRows);
       if (r.error) throw r.error;
       r = await sb.from("assessment_questions").upsert(questionRows);
-      if (r.error) throw r.error;
+      if (r.error) throw imageProblem(r.error);
       if (keyRows.length) {
         r = await sb.from("assessment_answer_keys").upsert(keyRows);
         if (r.error) throw r.error;
@@ -584,6 +633,8 @@ export async function renderFormBuilder(main, program, stepId) {
       const goneS = [...savedIds.sections].filter((id) => !keptS.has(id));
       if (goneQ.length) { r = await sb.from("assessment_questions").delete().in("id", goneQ); if (r.error) throw r.error; }
       if (goneS.length) { r = await sb.from("form_sections").delete().in("id", goneS); if (r.error) throw r.error; }
+      await removeImages([...savedIds.images].filter((p) => !images.has(p)));
+      savedIds.images = images;
       savedIds.questions = keptQ;
       savedIds.sections = keptS;
       dirty = false;
@@ -640,6 +691,7 @@ export async function renderFormBuilder(main, program, stepId) {
         ["Correct Answer", "Single Choice: the choice number (e.g. 2). Multiple Choice: every correct number, separated by ; (e.g. 1; 3). True/False: True or False. Short Answer: accepted answers separated by ;"],
         ["Points", "How many points the question is worth (whole number)."],
         ["Required", "Yes or No"],
+        ["Images", "Add them after importing: click Add Image on the question."],
       ] : [
         ["How To Fill In The Questions Sheet"],
         ["Section", "Questions with the same section name are grouped together, in order. Leave empty for no sections."],

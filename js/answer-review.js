@@ -3,6 +3,7 @@
 // switch away, faint name watermark). Trainers and Admin download it as a PDF.
 import { esc, icons, LIBS, loadScript, safeName } from "./ui.js";
 import { normWord } from "./crossword.js";
+import { imageHtml, showImages } from "./question-image.js";
 
 const blank = (v) => v == null || v === "" || (Array.isArray(v) && !v.length);
 
@@ -16,7 +17,7 @@ export function reviewItems({ questions, sections = [], answers = {}, results = 
     const a = answers?.[q.id];
     const points = Number(q.points ?? 0);
     const earned = Number(results?.[q.id] ?? 0);
-    const item = { n: i + 1, id: q.id, qtype: q.qtype, question: q.question, section: title[q.section_id] ?? "", section_id: q.section_id ?? null,
+    const item = { n: i + 1, id: q.id, qtype: q.qtype, question: q.question, image: q.image_path ?? null, section: title[q.section_id] ?? "", section_id: q.section_id ?? null,
       points, earned, right: points > 0 ? earned >= points : earned > 0 };
     if (["single", "multi", "truefalse"].includes(q.qtype)) {
       const opts = q.qtype === "truefalse" && !(q.options ?? []).length ? ["True", "False"] : q.options ?? [];
@@ -71,7 +72,7 @@ function itemHtml(it) {
           ${r.right ? "" : `<div class="rv-fix">Correct answer: ${esc(r.correct)}</div>`}</div>
       </div>`).join("")}</div>`;
   }
-  return `<div class="rv-q"><p class="rv-title"><span>${it.n}.</span> ${esc(it.question)} <small>${tag}</small></p>${body}</div>`;
+  return `<div class="rv-q"><p class="rv-title"><span>${it.n}.</span> ${esc(it.question)} <small>${tag}</small></p>${imageHtml(it.image, `Image for question ${it.n}`)}${body}</div>`;
 }
 
 // The whole review as a document: topic headings, then every question
@@ -116,6 +117,7 @@ export function openReview({ title, attempt, items, name, email }) {
   const svg = `<svg xmlns='http://www.w3.org/2000/svg' width='420' height='200'><text x='16' y='120' transform='rotate(-20 210 100)' font-family='Arial, sans-serif' font-size='14' fill='rgba(20,45,80,0.10)'>${xml(`${name ?? ""}${email ? ` · ${email}` : ""}`)}</text></svg>`;
   wrap.querySelector(".rv-body").style.backgroundImage = `url("data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}")`;
   document.body.append(wrap);
+  showImages(wrap);
 
   const about = wrap.querySelector("[data-about]");
   about.addEventListener("click", () => {
@@ -178,7 +180,7 @@ export async function loadPdfLib() {
 
 const GREEN = [47, 110, 49], RED = [163, 48, 43], INK = [22, 50, 74], GREY = [91, 111, 130];
 
-export function reviewPdf(JsPDF, { programTitle, stepTitle, learner, email, attempt, items, platform }) {
+export function reviewPdf(JsPDF, { programTitle, stepTitle, learner, email, attempt, items, platform, images = {} }) {
   const doc = new JsPDF({ unit: "pt", format: "a4" });
   const W = doc.internal.pageSize.getWidth(), H = doc.internal.pageSize.getHeight(), M = 48;
   let y = M;
@@ -208,8 +210,15 @@ export function reviewPdf(JsPDF, { programTitle, stepTitle, learner, email, atte
         text(`${it.section} (${group.filter((x) => x.right).length} of ${group.length} correct)`, { size: 12, bold: true, gap: 6 });
       }
     }
-    room(40);
+    const pic = images[it.image];
+    const k = pic ? Math.min((W - M * 2 - 14) / pic.w, 260 / pic.h, 0.75) : 0;
+    room(40 + (pic ? pic.h * k + 20 : 0));   // a question stays on the same page as its picture
     text(`${it.n}. ${it.question}`, { bold: true, gap: 3 });
+    if (pic) {
+      room(pic.h * k + 8);
+      doc.addImage(pic.data, "JPEG", M + 14, y + 2, pic.w * k, pic.h * k, it.image, "FAST");
+      y += pic.h * k + 10;
+    }
     const x = M + 14;
     if (it.choices) {
       it.choices.forEach((c, oi) => {

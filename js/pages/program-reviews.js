@@ -5,6 +5,7 @@
 //   Trainers: Program → Reviews tab (reviewers, who approved what, comments)
 import { sb } from "../supabase.js";
 import { recordingLinks, team, esc, toast, openModal, icons, stepIcon, statusPill, fmtDate, fmtDateTime, PROGRAM_TYPE, STEP_TYPE, QTYPE, LIKERT, ROLE_LABEL } from "../ui.js";
+import { imageHtml, showImages } from "../question-image.js";
 
 // ---------------------------------------------------------------------
 // Shared: the parts of a program, and a fingerprint of what each looked like
@@ -33,7 +34,7 @@ async function loadProgramForReview(programId) {
 
 function partsOf(program, steps, questions) {
   const qOf = (id) => questions.filter((q) => q.step_id === id).map((q) => [q.question, q.qtype, q.options, q.points, q.required,
-    (Array.isArray(q.assessment_answer_keys) ? q.assessment_answer_keys[0] : q.assessment_answer_keys)?.correct ?? null]);
+    (Array.isArray(q.assessment_answer_keys) ? q.assessment_answer_keys[0] : q.assessment_answer_keys)?.correct ?? null, ...(q.image_path ? [q.image_path] : [])]);
   const overview = { key: "overview", part: "overview", step_id: null, title: "Program Overview", kind: "Overview",
     sig: hash([program.title, program.program_type, program.audience, program.objectives, program.overview, program.welcome_message,
       program.required_reading, program.start_date, program.due_date, program.welcome_video_path]) };
@@ -119,7 +120,7 @@ function questionsHtml(qs) {
       : q.qtype === "rating" ? '<div class="muted small">1 to 5 stars</div>'
       : q.qtype === "nps" ? '<div class="muted small">0 to 10</div>' : '<div class="muted small">Free text</div>';
     return `<li><div><b>${esc(q.question)}</b> <span class="muted small">${esc(QTYPE[q.qtype]?.label ?? "")}${q.points ? ` · ${Number(q.points)} pt` : ""}${q.required ? "" : " · Optional"}</span></div>
-      ${q.description ? `<div class="muted small">${esc(q.description)}</div>` : ""}${choices}</li>`;
+      ${q.description ? `<div class="muted small">${esc(q.description)}</div>` : ""}${imageHtml(q.image_path)}${choices}</li>`;
   }).join("")}</ol>`;
 }
 
@@ -236,6 +237,7 @@ async function reviewPage(main, me, programId) {
           <div class="rvw-thread" ${open.has(p.key) ? "" : "hidden"}>${threadHtml(list, false)}</div>
         </section>`;
       }).join("")}</div>`;
+    showImages(root);
   };
   draw();
 
