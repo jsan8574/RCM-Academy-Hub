@@ -117,10 +117,12 @@ function showSignIn(message = "") {
           </label>
           <button class="btn primary" type="submit">Sign In</button>
         </form>
-        <p class="auth-note">Forgot your password? Ask the ${team()} to reset it.</p>
+        <p class="auth-note"><button type="button" class="auth-link" data-change>Change Your Password</button><br>
+          Forgot your password? Ask the ${team()} to reset it.</p>
       </div>
     </div>`;
 
+  root.querySelector("[data-change]").addEventListener("click", () => showChangePassword(root.querySelector("#signin").email.value.trim()));
   const form = root.querySelector("#signin");
   const errorBox = form.querySelector(".form-error");
   form.email.focus();
@@ -138,12 +140,7 @@ function showSignIn(message = "") {
     if (error) {
       btn.disabled = false;
       btn.textContent = "Sign In";
-      const msg = /banned/i.test(error.message)
-        ? `This account has been deactivated. Please contact the ${team()}.`
-        : /invalid login/i.test(error.message)
-          ? "Email or password is incorrect."
-          : error.message;
-      return showError(msg);
+      return showError(signInProblem(error));
     }
     await enter();
   });
@@ -152,6 +149,68 @@ function showSignIn(message = "") {
     errorBox.textContent = msg;
     errorBox.hidden = false;
   }
+}
+
+const signInProblem = (error) => (/banned/i.test(error.message)
+  ? `This account has been deactivated. Please contact the ${team()}.`
+  : /invalid login/i.test(error.message) ? "Email or password is incorrect." : error.message);
+
+// ---------------------------------------------------------------------
+// Change password from the sign-in page: the current password proves who it is,
+// then the new one is saved and the person goes straight in
+// ---------------------------------------------------------------------
+function showChangePassword(email = "") {
+  root.innerHTML = `
+    <div class="auth">
+      <div class="auth-card">
+        <div class="brand-mark">${icons.brand}</div>
+        <h1>Change Your Password</h1>
+        <p class="lead">Enter your current password, then choose a new one.</p>
+        <form id="changepass" novalidate>
+          <div class="form-error" hidden></div>
+          <label class="field">Email
+            <input class="input" type="email" name="email" autocomplete="username" value="${esc(email)}" required>
+          </label>
+          <label class="field">Current Password
+            <input class="input" type="password" name="current" autocomplete="current-password" required>
+          </label>
+          ${passwordFields()}
+          <button class="btn primary" type="submit">Save And Sign In</button>
+        </form>
+        <p class="auth-note"><button type="button" class="auth-link" data-back>Back To Sign In</button><br>
+          Forgot your current password? Ask the ${team()} to reset it.</p>
+      </div>
+    </div>`;
+
+  const form = root.querySelector("#changepass");
+  const errorBox = form.querySelector(".form-error");
+  root.querySelector("[data-back]").addEventListener("click", async () => {
+    await sb.auth.signOut();   // in case the current password was accepted but the new one wasn't
+    showSignIn();
+  });
+  (email ? form.current : form.email).focus();
+
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    errorBox.hidden = true;
+    const btn = form.querySelector("button[type=submit]");
+    btn.disabled = true;
+    try {
+      const address = form.email.value.trim();
+      if (!address || !form.current.value) throw new Error("Please enter your email and current password.");
+      checkNewPassword(form);
+      if (form.password.value === form.current.value) throw new Error("Please choose a password different from your current one.");
+      const { error } = await sb.auth.signInWithPassword({ email: address, password: form.current.value });
+      if (error) throw new Error(signInProblem(error).replace("Email or password", "Email or current password"));
+      await saveNewPassword(form);
+      toast("Password changed.");
+      await enter();
+    } catch (err) {
+      errorBox.textContent = err.message;
+      errorBox.hidden = false;
+      btn.disabled = false;
+    }
+  });
 }
 
 // ---------------------------------------------------------------------
@@ -207,15 +266,19 @@ function passwordFields() {
     </label>`;
 }
 
+function checkNewPassword(form) {
+  if (form.password.value.length < MIN_PASSWORD) throw new Error(`Your password needs at least ${MIN_PASSWORD} characters.`);
+  if (form.password.value !== form.confirm.value) throw new Error("The two passwords don't match.");
+}
+
 async function saveNewPassword(form) {
+  checkNewPassword(form);
   const password = form.password.value;
-  if (password.length < MIN_PASSWORD) throw new Error(`Your password needs at least ${MIN_PASSWORD} characters.`);
-  if (password !== form.confirm.value) throw new Error("The two passwords don't match.");
 
   const { error } = await sb.auth.updateUser({ password });
   if (error) {
     throw new Error(/different/i.test(error.message)
-      ? "Please choose a password different from the temporary one."
+      ? `Please choose a password different from ${me?.must_change_password ? "the temporary" : "your current"} one.`
       : error.message);
   }
   await sb.rpc("password_changed");
@@ -325,6 +388,7 @@ function route() {
   refreshBadges();
 }
 window.addEventListener("hashchange", route);
+window.addEventListener("hub:messages-changed", () => refreshBadges());
 
 // Sidebar counts for Trainer: uploads waiting for review, open messages
 async function refreshBadges() {
