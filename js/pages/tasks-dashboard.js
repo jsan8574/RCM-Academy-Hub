@@ -5,37 +5,56 @@ import { sb } from "../supabase.js";
 import { esc, icons, openModal, toast, MARKETS, LIBS, loadScript, safeName } from "../ui.js";
 import { fmtDay, today, workDays } from "../task-dates.js";
 import { isOpen, isOverdue, setTaskView } from "./program-tasks.js";
-import { PERIODS, hoursView, usedPrograms, workHoursFor, periodRange, TIME_OFF, countsTask, programLabel } from "../hours-view.js";
+import { PERIODS, hoursView, usedPrograms, workHoursFor, periodRange, TIME_OFF, countsTask, programLabel, hasGeneral, GENERAL, TIME_KINDS,
+  personDays, personTotals, periodDays, activePeople, relatedTo, offLabel, shiftText, workHours } from "../hours-view.js";
+import { renderDailyHours } from "./daily-hours.js";
 import { shareHoursReport } from "./report-link.js";
 
 const filters = { period: "month", program: "", person: "" };
 
-export async function renderTasksDashboard(main, { me } = {}) {
+// Every row of a table (the database returns up to 1,000 at a time)
+async function allRows(table, columns = "*") {
+  const out = [];
+  for (let from = 0; ; from += 1000) {
+    const { data, error } = await sb.from(table).select(columns).order("id").range(from, from + 999);
+    if (error) return { data: from ? out : null, error };
+    out.push(...data);
+    if (data.length < 1000) return { data: out, error: null };
+  }
+}
+
+export async function renderTasksDashboard(main, { me, params = [] } = {}) {
+  const daily = params[0] === "daily";
   main.innerHTML = `
     <header class="topbar">
       <div><h1>Tasks &amp; Hours</h1><p>The team's deliverables, deadlines and time across every program.</p></div>
-      <div class="top-actions"><div class="seg seg-sm" role="group" aria-label="Period">
+      <div class="top-actions"><div class="seg seg-sm" role="group" aria-label="Period" ${daily ? "hidden" : ""}>
         ${Object.entries(PERIODS).map(([k, l]) => `<button type="button" data-period="${k}" class="${k === filters.period ? "on" : ""}">${l}</button>`).join("")}
       </div><button type="button" class="share-link" data-export>${icons.download} Export</button><button type="button" class="share-link" data-share>${icons.share} Share Report</button></div>
     </header>
-    <div class="filter-bar"><span class="filter-label">${icons.filter}Filter</span><div class="filter-chips">
+    <nav class="tabs"><a href="#/tasks" class="${daily ? "" : "active"}">Overview</a><a href="#/tasks/daily" class="${daily ? "active" : ""}">Daily View</a></nav>
+    <div class="filter-bar" ${daily ? "hidden" : ""}><span class="filter-label">${icons.filter}Filter</span><div class="filter-chips">
       <select class="chip-select" data-f="program" aria-label="Program"><option value="">All Programs</option></select>
       <select class="chip-select" data-f="person" aria-label="Person"><option value="">Everyone</option></select>
     </div></div>
     <div id="thd"><div class="empty"><div>Loading…</div></div></div>`;
 
   const [{ data: tasks, error }, { data: time }, { data: team }, { data: programs }, { data: deliveries }] = await Promise.all([
-    sb.from("program_tasks").select("*"),
-    sb.from("task_time").select("*"),
+    allRows("program_tasks"),
+    allRows("task_time"),
     sb.from("profiles").select("id, full_name, role, is_active, market").in("role", ["admin", "ld"]).order("full_name"),
-    sb.from("programs").select("id, title, status, start_date, task_session_date").order("title"),   // archived too: their hours still count
+    sb.from("programs").select("id, title, status, program_type, start_date, task_session_date").order("title"),   // archived too: their hours still count
     sb.from("session_delivery").select("*, step:program_steps(id, title, program_id, session_start)"),
   ]);
   // Each person's own holidays, and work hours per market (update 34; empty until it's run)
-  const [{ data: holidays }, { data: workRows }] = await Promise.all([
-    sb.from("staff_holidays").select("*").order("holiday_date"),
+  // Daily time and shifts come from update 42 (empty until it's run)
+  const [{ data: holidays }, { data: workRows }, { data: staffTime }, { data: shifts }] = await Promise.all([
+    allRows("staff_holidays"),
     sb.from("market_work_hours").select("market, shift_hours, unpaid_break, paid_break").order("market"),
+    allRows("staff_time"), allRows("staff_shifts"),
   ]);
+  if (!main.querySelector("#thd")) return;   // moved to another page while loading
+  const byDate = (rows) => (rows ?? []).sort((a, b) => a.holiday_date.localeCompare(b.holiday_date));
   const box = main.querySelector("#thd");
   if (error) { box.innerHTML = `<div class="empty"><div><strong>Couldn't Load Tasks</strong>${esc(error.message)}</div></div>`; return; }
   // Learners covered per session: learners marked present (completed) on each reported Live Session
@@ -49,22 +68,23 @@ export async function renderTasksDashboard(main, { me } = {}) {
       if (!rows || rows.length < 1000) break;
     }
   }
-  const data = { tasks, time, team, programs, holidays: holidays ?? [], work_hours: workRows ?? [], deliveries: (deliveries ?? []).map((x) => ({ ...x, learners: covered[x.step_id] ?? 0 })) };
+  const data = { tasks, time, team, programs, holidays: byDate(holidays), staff_time: staffTime ?? [], shifts: shifts ?? [], work_hours: workRows ?? [], deliveries: (deliveries ?? []).map((x) => ({ ...x, learners: covered[x.step_id] ?? 0 })) };
 
   const used = usedPrograms(data);
   const progSel = main.querySelector('[data-f="program"]');
-  progSel.insertAdjacentHTML("beforeend", used.map((p) => `<option value="${p.id}">${esc(programLabel(p))}</option>`).join(""));
+  progSel.insertAdjacentHTML("beforeend", used.map((p) => `<option value="${p.id}">${esc(programLabel(p))}</option>`).join("") + (hasGeneral(data) ? `<option value="general">${GENERAL}</option>` : ""));
   const personSel = main.querySelector('[data-f="person"]');
   personSel.insertAdjacentHTML("beforeend", (team ?? []).filter((p) => p.is_active).map((p) => `<option value="${p.id}">${esc(p.full_name)}</option>`).join("") + '<option value="none">Unassigned</option>');
-  if (!used.some((p) => p.id === filters.program)) filters.program = "";
+  if (!used.some((p) => p.id === filters.program) && !(filters.program === "general" && hasGeneral(data))) filters.program = "";
   progSel.value = filters.program;
   personSel.value = filters.person;
 
-  const draw = () => { box.innerHTML = hoursView(data, filters); };
+  const draw = () => { if (!daily) box.innerHTML = hoursView(data, filters); };
 
   // Clicking through to a program opens its Tasks tab with the same filter
   box.addEventListener("click", (e) => {
     const g = e.target.closest("[data-go]");
+    if (daily) return;   // the Daily View handles its own clicks
     if (g) setTaskView({ status: g.dataset.status, owner: g.dataset.owner || (filters.person || "") });
     if (e.target.closest("[data-holidays]")) { myHolidays(); return; }
     if (e.target.closest("[data-workhours]")) { workHoursModal(); return; }
@@ -75,7 +95,7 @@ export async function renderTasksDashboard(main, { me } = {}) {
       const list = (k.dataset.kpi === "overdue" ? tasks.filter(isOverdue) : tasks.filter(isOpen)).filter((t) => countsTask(data, t))
         .filter((t) => (!filters.program || t.program_id === filters.program));
       const first = list[0];
-      if (filters.program || (first && list.every((t) => t.program_id === first.program_id))) {
+      if ((filters.program && filters.program !== "general") || (first && list.every((t) => t.program_id === first.program_id))) {
         setTaskView({ status: k.dataset.kpi, owner: filters.person });
         location.hash = `#/programs/${filters.program || first.program_id}/tasks`;
       } else {
@@ -85,10 +105,12 @@ export async function renderTasksDashboard(main, { me } = {}) {
   });
   // My Time Off: each person enters their own holidays (they differ per market) and leave. Utilization leaves them out.
   async function reloadHolidays() {
-    const { data: rows } = await sb.from("staff_holidays").select("*").order("holiday_date");
-    data.holidays = rows ?? [];
+    const { data: rows } = await allRows("staff_holidays");
+    data.holidays = byDate(rows);
     draw();
+    await offChanged?.();
   }
+  let offChanged = null;
   function myHolidays() {
     const mine = () => data.holidays.filter((h) => h.person_id === me?.id);
     const KIND_PILL = { holiday: "teal", sick: "warn", vacation: "prog", other: "" };
@@ -137,9 +159,10 @@ export async function renderTasksDashboard(main, { me } = {}) {
       if (!from) return fail("Choose the date (or the first day).");
       if (to < from) return fail("The To date is before the From date.");
       if (kind === "holiday" && !note) return fail("Type the holiday's name.");
-      // A range covers its working days (Mon–Fri); weekends aren't counted anyway
-      const days = from === to ? [from] : workDays(from, to);
-      if (!days.length) return fail("Those dates are a weekend. Choose working days.");
+      if (new Date(to) - new Date(from) > 92 * 864e5) return fail("Add up to three months at a time.");
+      // A range covers the person's own work days (their shift, or Mon–Fri)
+      const days = from === to ? [from] : personDays(data, data.team.find((p) => p.id === me?.id) ?? { id: me?.id }, from, to).filter((x) => x.works).map((x) => x.day);
+      if (!days.length) return fail("Those dates are rest days. Choose work days.");
       if (days.length > 31) return fail("Add up to 31 working days at a time.");
       const taken = new Set(mine().map((h) => h.holiday_date));
       const fresh = days.filter((x) => !taken.has(x));
@@ -245,11 +268,21 @@ export async function renderTasksDashboard(main, { me } = {}) {
   }));
   main.querySelectorAll("[data-f]").forEach((el) => el.addEventListener("change", () => { filters[el.dataset.f] = el.value; draw(); }));
   draw();
+  if (daily) {
+    renderDailyHours(box, {
+      data, me,
+      reload: async () => {
+        const [{ data: t }, { data: st }, { data: sh }] = await Promise.all([allRows("task_time"), allRows("staff_time"), allRows("staff_shifts")]);
+        Object.assign(data, { time: t ?? data.time, staff_time: st ?? data.staff_time, shifts: sh ?? data.shifts });
+      },
+      timeOff: (after) => { offChanged = after; myHolidays(); },
+    });
+  }
   main.querySelector("[data-share]").addEventListener("click", () => shareHoursReport());
   main.querySelector("[data-export]").addEventListener("click", async (e) => {
     const b = e.currentTarget;
     b.disabled = true;
-    try { await exportExcel(data, filters); toast("Excel downloaded."); }
+    try { await exportExcel(data, daily ? { period: filters.period === "week" ? "month" : filters.period, program: "", person: "" } : filters); toast("Excel downloaded."); }
     catch (err) { toast(err.message, "err"); }
     finally { b.disabled = false; }
   });
@@ -296,7 +329,29 @@ async function exportExcel(d, f) {
     "Includes Weekends": e.include_weekends ? "Yes" : "No", Source: e.source === "teams" ? "Teams Report" : "Logged Manually",
     Notes: e.notes ?? "", "Logged By": e.logged_by ? name[e.logged_by] ?? "" : "", "Logged On": day(e.created_at),
   })), [22, 30, 40, 16, 12, 12, 12, 11, 11, 16, 16, 16, 40, 22, 12]);
+  // Utilization, day by day, and the admin, ad hoc and idle entries behind it (update 42)
+  if (f.person !== "none") {
+    const people = activePeople(d, f), [pf, pt] = periodDays(d, f), end = pt < today() ? pt : today();
+    const all = people.map((p) => { const days = personDays(d, p, pf, pt, f.program); return { p, days, t: personTotals(d, p, days) }; });
+    const gap = (n) => (f.program ? {} : { "Not Logged": n });
+    add("Utilization", all.map(({ p, days, t }) => {
+      const s = days.filter((x) => x.day <= end && x.shift).at(-1)?.shift;
+      return { Person: p.full_name, Shift: s ? shiftText(s) : workHours(d, p).label, "Work Days": t.days, "Days Off": t.off.length, "Expected Hours": t.expected,
+        "Program Work": t.program, "Admin Tasks": t.admin, "Ad Hoc": t.adhoc, "Total Worked": t.worked, Idle: t.idle, ...gap(t.gap),
+        Utilization: t.pct == null ? "" : `${t.pct}%` };
+    }), [24, 34, 11, 10, 15, 14, 12, 10, 13, 8, 12, 12]);
+    add("Daily Hours", all.flatMap(({ p, days }) => days.filter((x) => x.day <= end && (x.expected || x.off || x.rows.length)).map((x) => ({
+      Person: p.full_name, Date: day(x.day), Day: x.off ? offLabel(x.off) : x.works ? "Work Day" : "Rest Day", "Expected Hours": x.expected,
+      "Program Work": r2(x.program), "Admin Tasks": r2(x.admin), "Ad Hoc": r2(x.adhoc), Idle: r2(x.idle), ...gap(x.gap),
+    }))), [24, 12, 18, 15, 14, 12, 10, 8, 12]);
+    add("Admin, Ad Hoc & Idle", (d.staff_time ?? []).filter((e) => inRange(e.work_date) && (!f.person || e.person_id === f.person) &&
+      (!f.program || (f.program === "general" ? !prog[e.program_id] : e.program_id === f.program)))
+      .sort((a, b) => (name[a.person_id] ?? "").localeCompare(name[b.person_id] ?? "") || a.work_date.localeCompare(b.work_date))
+      .map((e) => ({ Person: name[e.person_id] ?? "Former Member", Date: day(e.work_date), Type: TIME_KINDS[e.kind].label, Reason: e.reason,
+        "Related To": relatedTo(d, e), Hours: Number(e.hours), "Counts Toward Utilization": e.kind === "idle" ? "No" : "Yes", Details: e.details ?? "" })),
+      [24, 12, 13, 32, 34, 8, 24, 70]);
+  }
   const who = f.person === "none" ? "Unassigned" : f.person ? name[f.person] : "";
-  const parts = ["Tasks & Hours", label, f.program && prog[f.program]?.title, who, today()].filter(Boolean);
+  const parts = ["Tasks & Hours", label, f.program && (prog[f.program]?.title ?? GENERAL), who, today()].filter(Boolean);
   X.writeFile(wb, `${safeName(parts.join(" - "))}.xlsx`);
 }

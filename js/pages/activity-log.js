@@ -11,6 +11,7 @@ const AREA = {
   program_tasks: "Task", task_time: "Time Entry", step_progress: "Learner Step Status", assessment: "Assessment",
   app_settings: "Organization Settings", department: "Department", report_settings: "Report Details",
   enrollment_step_dates: "Learner Due Date",
+  staff_time: "Daily Time", staff_shifts: "Shift Schedule", staff_holidays: "Time Off", market_work_hours: "Work Hours",
 };
 const ACTION = { insert: "Added", update: "Changed", delete: "Removed" };
 const RANGES = { 7: "Last 7 Days", 30: "Last 30 Days", 90: "Last 90 Days", 0: "All Time" };
@@ -70,6 +71,8 @@ export async function renderActivityLog(main) {
     const programId = row.program_id ?? step?.program_id ?? (r.entity_type === "programs" ? r.entity_id : null);
     const item = row.title ?? row.full_name ?? row.question ?? row.file_name ?? (row.body ? `“${String(row.body).slice(0, 80)}”` : null)
       ?? (r.entity_type === "task_time" ? `${row.total_hours} h by ${who[row.person_id]?.full_name ?? "someone"}` : null)
+      ?? (r.entity_type === "staff_time" ? `${row.hours} h ${row.reason}, ${who[row.person_id]?.full_name ?? "someone"}, ${row.work_date}` : null)
+      ?? (r.entity_type === "staff_shifts" ? `${who[row.person_id]?.full_name ?? "Someone"}, from ${row.effective_from}` : null)
       ?? (r.entity_type === "review_approvals" ? `${words(row.part)}${step ? `: ${step.title}` : ""}` : null)
       ?? (r.entity_type === "program_reviewers" ? who[row.profile_id]?.full_name : null)
       ?? (r.entity_type === "enrollments" ? who[row.learner_id]?.full_name : null)

@@ -2,7 +2,7 @@
 // (report.html#<key>). No sign-in. The database returns only that program's data.
 import { SUPABASE_URL, SUPABASE_KEY } from "./config.js";
 import { esc, icons, LIKERT, PROGRAM_STATUS, PROGRAM_TYPE, STEP_TYPE } from "./ui.js";
-import { PERIODS, hoursView, usedPrograms, programLabel } from "./hours-view.js";
+import { PERIODS, hoursView, usedPrograms, programLabel, hasGeneral, GENERAL, wireDayTable } from "./hours-view.js";
 
 const root = document.getElementById("root");
 const DAY = 86400000;
@@ -105,12 +105,14 @@ async function start() {
       // A program's report also gets its live-session attendance (update 32) and survey results
       // (update 33); each is skipped if that update hasn't been run yet
       const extra = (name) => (kind ? null : call(name).catch(() => null));
-      const [main, sessions, surveys, more, late, tests] = await Promise.all([call(rpc), extra("report_session_data"), extra("report_survey_data"),
+      const [main, sessions, surveys, more, late, tests, time] = await Promise.all([call(rpc), extra("report_session_data"), extra("report_survey_data"),
         kind === "hours" ? call("hours_report_extras").catch(() => null) : null,   // holidays + work hours (update 34)
         kind === "hours" ? null : call("report_extension_data").catch(() => null),   // steps reopened after the program ended (update 35)
-        extra("report_assessment_data")]);   // assessment results (update 39)
+        extra("report_assessment_data"),
+        kind === "hours" ? call("hours_report_daily").catch(() => null) : null]);   // shifts, admin, ad hoc and idle time (update 42);   // assessment results (update 39)
       data = main;
       if (data && more && typeof more === "object") Object.assign(data, { holidays: more.holidays ?? [], markets: more.markets ?? {}, work_hours: more.work_hours ?? [] });
+      if (data && time && typeof time === "object") Object.assign(data, { shifts: time.shifts ?? [], staff_time: time.staff_time ?? [] });
       if (data && Array.isArray(sessions)) data.sessions = sessions;
       if (data && Array.isArray(surveys)) data.surveys = surveys;
       if (data && Array.isArray(late)) data.extensions = late;
@@ -157,8 +159,11 @@ function renderHours(d) {
         <summary>${INFO} How To Read This Report <span class="muted small">Tip: point at any figure to see what it means.</span></summary>
         <div class="legend-grid">
           <div><h3>Figures</h3><dl class="legend-list">
-            <div><dt>Hours Logged</dt><dd>Time the team logged on tasks, counted on the days it was worked. Delivered live sessions are added automatically from the Teams reports.</dd></div>
-            <div><dt>Utilization</dt><dd>Hours logged ÷ (working days so far in the period, minus each person's own days off (holidays and leave), × their market's work hours a day). Work hours = shift minus unpaid and paid breaks (for example 9 − 1 − 0.5 = 7.5 h), or 8 h if not set. Over 100% means more than a full day's work was logged.</dd></div>
+            <div><dt>Hours Logged</dt><dd>Time the team logged on program tasks, admin tasks and ad hoc work, counted on the days it was worked. Delivered live sessions are added automatically from the Teams reports.</dd></div>
+            <div><dt>Utilization</dt><dd>Hours logged ÷ expected hours so far. Expected hours are each person's shift minus breaks (for example 9 − 1 − 0.5 = 7.5 h) on their work days, minus their own days off. Over 100% means more than a full day's work was logged.</dd></div>
+            <div><dt>Admin Tasks And Ad Hoc</dt><dd>Regular admin work and unplanned requests that aren't on a program's task list. They count toward utilization. “${GENERAL}” means the time wasn't for one program or project.</dd></div>
+            <div><dt>Idle</dt><dd>Time a person was available but couldn't work, with the reason. Shown, but not counted toward utilization.</dd></div>
+            <div><dt>Not Logged</dt><dd>Expected hours with nothing logged yet, added up day by day.</dd></div>
             <div><dt>Learners Covered</dt><dd>Learners marked present at each live session, from the Teams report or marked by a trainer.</dd></div>
           </dl></div>
           <div><h3>Task Statuses</h3><dl class="legend-list">
@@ -168,13 +173,14 @@ function renderHours(d) {
         </div>
       </details>
       <div class="filter-bar" style="margin-top:14px"><div class="filter-chips">
-        ${used.length > 1 ? `<select class="chip-select" data-hf="program" aria-label="Program"><option value="">All Programs</option>${used.map((p) => `<option value="${p.id}">${esc(programLabel(p))}</option>`).join("")}</select>` : ""}
+        ${used.length > 1 || hasGeneral(d) ? `<select class="chip-select" data-hf="program" aria-label="Program"><option value="">All Programs</option>${used.map((p) => `<option value="${p.id}">${esc(programLabel(p))}</option>`).join("")}${hasGeneral(d) ? `<option value="general">${GENERAL}</option>` : ""}</select>` : ""}
         <select class="chip-select" data-hf="person" aria-label="Person"><option value="">Everyone</option>${(d.team ?? []).filter((p) => p.is_active).map((p) => `<option value="${p.id}">${esc(p.full_name)}</option>`).join("")}<option value="none">Unassigned</option></select>
       </div></div>
       <div data-hours style="margin-top:12px"></div>
     </main>`;
   const box = root.querySelector("[data-hours]");
   const draw = () => { box.innerHTML = hoursView(d, hoursFilters, { linked: false, tip }); };
+  wireDayTable(box);
   root.querySelector("[data-print]").addEventListener("click", () => print());
   root.querySelectorAll("[data-period]").forEach((b) => b.addEventListener("click", () => {
     hoursFilters.period = b.dataset.period;
