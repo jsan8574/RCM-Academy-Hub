@@ -2,6 +2,7 @@
 // (report.html#<key>). No sign-in. The database returns only that program's data.
 import { SUPABASE_URL, SUPABASE_KEY } from "./config.js";
 import { esc, icons, LIKERT, PROGRAM_STATUS, PROGRAM_TYPE, STEP_TYPE } from "./ui.js";
+import { isOpen, isOverdue, daysOverdue } from "./task-dates.js";
 import { PERIODS, hoursView, usedPrograms, programLabel, hasGeneral, GENERAL, wireDayTable } from "./hours-view.js";
 
 const root = document.getElementById("root");
@@ -12,7 +13,6 @@ const filters = {};
 const day = (s) => (s ? new Date(`${String(s).slice(0, 10)}T00:00:00`) : null);
 const fmt = (s) => (s ? day(s).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" }) : "");
 const fmtTime = (s) => new Date(s).toLocaleString(undefined, { weekday: "short", day: "numeric", month: "short", hour: "numeric", minute: "2-digit", timeZoneName: "short" });
-const todayKey = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
 const pct = (a, b) => (b ? Math.round((a / b) * 100) : 0);
 const plural = (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`;
 const meter = (p) => `<span class="meter${p < 40 ? " low" : ""}"><i style="width:${p}%"></i></span>${p}%`;
@@ -45,7 +45,7 @@ const DEF = {
   completed: "Learners who finished every required step of the learning journey. Optional steps aren't needed. The % is out of active learners (drop-outs not counted).",
   throughput: "Of everyone who was ever enrolled, including those who dropped out, the share who completed the program. It shows how many people made it all the way through.",
   progress: "The average share of required steps finished, across active learners. 50% means learners are, on average, halfway through the journey.",
-  overdue: "Active learners who haven't completed and are past their due date (their own date if they were given extra time).",
+  overdue: "Active learners who haven't completed and are past their due date (their own date if they were given extra time). Weekends don't count: due Friday is overdue from Monday.",
   didNotComplete: "The program has ended, so these learners can no longer finish. They didn't complete every required step, for example they missed a live session and no make-up session was held. The % is out of active learners.",
   score: "The average of graded assessment scores. Surveys and ungraded steps aren't included.",
   aPassed: "Learners who passed, out of the active learners each assessment is assigned to. Learners the team marked as completed count as passed.",
@@ -62,7 +62,7 @@ const L_STATUS = {
   "Completed Late": { pill: "good", color: "#8cbf6e", text: "The program had ended, but the learner was given extra time (Allow To Finish) and then finished every required step. Counted in Completed." },
   "In Progress": { pill: "prog", color: "#2677b8", text: "Started, not finished yet, and not close to the due date." },
   "Due Soon":    { pill: "warn", color: "#e6a532", text: "Not finished, and due within the next 7 days." },
-  Overdue:       { pill: "crit", color: "#d0504a", text: "Not finished, and past the due date." },
+  Overdue:       { pill: "crit", color: "#d0504a", text: "Not finished, and past the due date (weekends don't count)." },
   "Not Started": { pill: "",     color: "#b4c4d2", text: "Enrolled, but hasn't started any step yet." },
   "Finishing Late": { pill: "warn", color: "#b9853a", text: "The program has ended, but the learner was given extra time to finish some steps, and that time hasn't run out yet." },
   "Did Not Complete": { pill: "crit", color: "#9e3a35", text: "The program has ended and the learner didn't finish every required step, for example they missed a live session and no make-up session was held. This is final." },
@@ -74,7 +74,7 @@ const T_STATUS = {
   "Not Started": { pill: "",     color: "#b4c4d2", text: "Not started yet, and not past its due date." },
   "On Hold":     { pill: "teal", color: "#7d8c9a", hatch: true, text: "Paused on purpose. Not counted as overdue." },
   Blocked:       { pill: "warn", color: "#e6a532", text: "Can't move forward until something else is resolved." },
-  Overdue:       { pill: "crit", color: "#d0504a", text: "Not finished, and past its due date." },
+  Overdue:       { pill: "crit", color: "#d0504a", text: "Not finished, and past its due date (weekends don't count)." },
 };
 const STEP_DONE_RULES = [
   ["Module or Document", "the learner opens it and marks it done"],
@@ -387,7 +387,7 @@ function learnerStatus(l, closed, ext) {
   if (l.pct >= 100) return closed && ext?.steps.some((s) => s.required && s.done) ? "Completed Late" : "Completed";
   if (closed) return ext && ext.until >= isoToday() && ext.steps.some((s) => !s.done) ? "Finishing Late" : "Did Not Complete";
   const due = l.due ? new Date(`${l.due}T23:59:59`).getTime() : null;
-  if (due && due < Date.now()) return "Overdue";
+  if (daysOverdue(l.due)) return "Overdue";
   if (due && due - Date.now() <= 7 * DAY) return "Due Soon";
   return l.started ? "In Progress" : "Not Started";
 }
@@ -691,8 +691,6 @@ function journeySection(d) {
 // ---------------------------------------------------------------------
 // Projects (and any program's tasks): task list with owners and hours
 // ---------------------------------------------------------------------
-const isOpen = (t) => t.status !== "Done" && t.status !== "N/A";
-const isOverdue = (t) => isOpen(t) && t.status !== "On Hold" && t.due_date && t.due_date < todayKey();
 const taskState = (t) => (isOverdue(t) ? "Overdue" : t.status);
 
 function tasksSection(d) {

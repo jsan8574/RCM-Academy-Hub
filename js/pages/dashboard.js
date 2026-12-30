@@ -5,6 +5,7 @@ import { brand,
   LIBS, loadScript, safeName,
   learningMinutes,
 } from "../ui.js";
+import { daysOverdue } from "../task-dates.js";
 
 const PERIODS = { week: "This Week", month: "This Month", quarter: "This Quarter", year: "This Year", all: "All Time" };
 const filters = { period: "month", program: "", client: "", type: "", market: "", department: "", designation: "", manager: "", view: "programs", q: "", groupBy: "program" };
@@ -222,7 +223,7 @@ function compute(d) {
     const status = pct === 100 ? "Completed"
       : program.status === "completed" && lateOpen.has(e.id) ? "Finishing Late"
       : ["completed", "archived"].includes(program.status) ? "Did Not Complete"
-      : dueMs && dueMs < today.getTime() ? "Overdue"
+      : daysOverdue(due) ? "Overdue"
       : dueMs && dueMs - Date.now() <= 7 * DAY ? "Due Soon"
       : stepProgress.some((s) => s.enrollment_id === e.id) ? "In Progress" : "Not Started";
     return {
@@ -646,7 +647,7 @@ const READ_ME = [
   ["Average Completion", "The average share of required steps finished, across learners in view."],
   ["Learners Completed", "Learners who finished every required step of their program."],
   ["Steps Completed", "Steps finished in the chosen period (modules, sessions attended, tests passed, surveys, approved uploads)."],
-  ["Overdue / Due Soon", "Not finished and past the due date, or due within 7 days. A learner's own due date counts when they were given extra time."],
+  ["Overdue / Due Soon", "Not finished and past the due date, or due within 7 days. Weekends don't count as overdue: due Friday is overdue from Monday. A learner's own due date counts when they were given extra time."],
   ["Finishing Late", "The program is marked Completed, but Admin gave the learner extra time to finish some steps (Allow To Finish), and that time hasn't run out yet."],
   ["Did Not Complete", "The program is marked Completed (it has ended) and the learner didn't finish every required step, for example they missed a live session with no make-up. Final, so not counted as overdue."],
   ["Average Assessment Score", "The average graded test score in the period. Surveys aren't included."],

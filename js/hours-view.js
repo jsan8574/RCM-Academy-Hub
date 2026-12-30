@@ -234,7 +234,7 @@ export function hoursView(d, filters, { linked = true, tip = () => "" } = {}) {
     const mine = open.filter((t) => (t.owner_id ?? "none") === o);
     const who = o === "none" ? "Unassigned" : name[o] ?? "Former Member";
     const od = mine.filter(isOverdue), bl = mine.filter((t) => t.status === "Blocked" && !isOverdue(t)),
-      up = mine.filter((t) => t.due_date && t.due_date >= today() && t.due_date <= soon && t.status !== "Blocked" && t.status !== "On Hold");
+      up = mine.filter((t) => t.due_date && !isOverdue(t) && t.due_date <= soon && t.status !== "Blocked" && t.status !== "On Hold");
     for (const [list, kind] of [[od, "crit"], [bl, "crit"], [up, "warn"]]) {
       for (const t of list) att.push({ t, who, kind, label: list === od ? "Overdue" : list === bl ? "Blocked" : `Due ${fmtDay(t.due_date)}`, rank: list === od ? 0 : list === bl ? 1 : 2 });
     }
@@ -265,7 +265,7 @@ export function hoursView(d, filters, { linked = true, tip = () => "" } = {}) {
       ${kpiBox("open", "", `<span class="label">Open Tasks${info}</span><b>${open.length}</b><span class="muted small">across ${nProg} program${nProg === 1 ? "" : "s"}</span>`,
         tip("Open Tasks", "Tasks not finished yet: Not Started, In Progress, On Hold or Blocked. N/A tasks aren't counted."))}
       ${kpiBox("overdue", overdue.length ? "warn" : "", `<span class="label">Overdue${info}</span><b class="${overdue.length ? "hot" : ""}">${overdue.length}</b><span class="muted small">past their due date</span>`,
-        tip("Overdue", "Open tasks whose due date has passed. Tasks On Hold aren't counted as overdue."))}
+        tip("Overdue", "Open tasks whose due date has passed. Weekends don't count: a task due Friday is overdue from Monday. Tasks On Hold aren't counted as overdue."))}
       ${kpiBox("", "", `<span class="label">Done ${esc(PERIODS[filters.period])}${info}</span><b>${doneIn.length}</b><span class="muted small">${filters.period === "all" ? "tasks finished" : `of ${dueIn.length} due in this period`}</span>`,
         tip(`Done ${PERIODS[filters.period]}`, "Tasks marked Done in this period, compared with the tasks due in it."))}
       ${kpiBox("", "", `<span class="label">Hours Logged${info}</span><b>${fmtH(totalH)}</b><span class="muted small">${people.length ? `utilization ${teamPct}% (${basis})` : ""}</span>`,

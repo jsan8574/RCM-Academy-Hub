@@ -20,6 +20,9 @@ export function workDays(from, to, weekends = false) {
   return out;
 }
 export const isOpen = (t) => t.status !== "Done" && t.status !== "N/A";
+// Work days (Mon–Fri) since a due date: due Friday is 0 on Saturday and Sunday, 1 on Monday.
+// The reminder emails use the same rule (private.work_days_late, update 43).
+export const daysOverdue = (due) => (due ? workDays(addDays(due, 1), today()).length : 0);
 // On Hold tasks are paused on purpose, so they never show as overdue
-export const isOverdue = (t) => isOpen(t) && t.status !== "On Hold" && t.due_date && t.due_date < today();
+export const isOverdue = (t) => isOpen(t) && t.status !== "On Hold" && daysOverdue(t.due_date) > 0;
 

@@ -10,6 +10,7 @@
 import { sb } from "../supabase.js";
 import { recordingLinks, brand, team, esc, toast, openModal, icons, stepIcon, fmtDate, fmtDateTime, PROGRAM_TYPE, STEP_TYPE, LIKERT } from "../ui.js";
 import { imageHtml, showImages } from "../question-image.js";
+import { isoDay, parseDay, today, daysOverdue } from "../task-dates.js";
 import { newMessage } from "./messages.js";
 import { startSecureTest, enterFullScreen, secureRulesHtml, MAX_EXITS } from "../secure-test.js";
 import { matchingBody, wireMatching, readMatching, fillMatching, crosswordBody, wireCrossword, readCrossword, fillCrossword } from "../question-kinds.js";
@@ -238,12 +239,13 @@ function stepState(step, e) {
   return { key: "open", label: step.step_type === "resource" ? "Extra · Not Counted" : "Ready To Start" };
 }
 
-// "Due in 3 days" / "Overdue by 2 days" / "Due 30 Nov 2026"
+// "Due In 3 Days" / "Overdue By 2 Days" (work days, so due Friday is 1 day overdue on Monday) / "Due 30 Nov 2026"
 function dueInfo(value, done = false) {
   if (!value || done) return null;
-  const d = /^\d{4}-\d{2}-\d{2}$/.test(value) ? new Date(`${value}T23:59:59`) : new Date(value);
-  const days = Math.ceil((d - Date.now()) / DAY);
-  if (days < 0) return { cls: "crit", text: `Overdue By ${-days} Day${days === -1 ? "" : "s"}` };
+  const day = /^\d{4}-\d{2}-\d{2}$/.test(value) ? value : isoDay(new Date(value));
+  const late = daysOverdue(day), days = Math.round((parseDay(day) - parseDay(today())) / DAY);
+  if (late) return { cls: "crit", text: `Overdue By ${late} Day${late === 1 ? "" : "s"}` };
+  if (days < 0) return { cls: "warn", text: `Due ${fmtDate(value)}` };   // the weekend after the due date
   if (days === 0) return { cls: "crit", text: "Due Today" };
   if (days <= 7) return { cls: "warn", text: `Due In ${days} Day${days === 1 ? "" : "s"}` };
   return { cls: "", text: `Due ${fmtDate(value)}` };
