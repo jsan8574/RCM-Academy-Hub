@@ -6,6 +6,7 @@
 import { sb } from "../supabase.js";
 import { recordingLinks, team, esc, toast, openModal, icons, stepIcon, statusPill, fmtDate, fmtDateTime, PROGRAM_TYPE, STEP_TYPE, QTYPE, LIKERT, ROLE_LABEL } from "../ui.js";
 import { imageHtml, showImages } from "../question-image.js";
+import { richText } from "../rich-text.js";
 
 // ---------------------------------------------------------------------
 // Shared: the parts of a program, and a fingerprint of what each looked like
@@ -66,7 +67,7 @@ function threadHtml(list, staff) {
           ${c.resolved_at ? '<span class="pill good">Resolved</span>' : ""}
           ${staff ? `<button type="button" class="link-btn dark small" data-resolve="${c.id}" data-to="${c.resolved_at ? "open" : "done"}">${c.resolved_at ? "Reopen" : "Mark Resolved"}</button>` : ""}
         </div>
-        <div class="rvw-comment-body">${esc(c.body)}</div>
+        <div class="rvw-comment-body">${richText(c.body, { named: false })}</div>
       </div>`).join("")}</div>` : '<p class="muted small" style="margin:0">No comments yet.</p>'}
     <div class="rvw-reply">
       <textarea class="input prose short" data-body placeholder="${staff ? "Reply to the reviewers…" : "Your remark or suggestion for this part…"}" maxlength="4000"></textarea>
@@ -83,7 +84,7 @@ async function sendComment(programId, p, body, meId) {
 // What each part shows (read-only)
 // ---------------------------------------------------------------------
 const dt = (v) => (v ? esc(fmtDateTime(v)) : '<span class="muted">—</span>');
-const prose = (label, v) => (v ? `<div class="rvw-field"><span>${label}</span><div class="prose-text">${esc(v)}</div></div>` : "");
+const prose = (label, v) => (v ? `<div class="rvw-field"><span>${label}</span><div class="prose-text">${richText(v)}</div></div>` : "");
 
 function overviewBody(program, videoUrl) {
   return `

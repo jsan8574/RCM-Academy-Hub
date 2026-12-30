@@ -3,6 +3,7 @@
 import { SUPABASE_URL, SUPABASE_KEY } from "./config.js";
 import { esc, icons, LIKERT, PROGRAM_STATUS, PROGRAM_TYPE, STEP_TYPE } from "./ui.js";
 import { isOpen, isOverdue, daysOverdue } from "./task-dates.js";
+import { richText, richInline, textLines } from "./rich-text.js";
 import { PERIODS, hoursView, usedPrograms, programLabel, hasGeneral, GENERAL, wireDayTable } from "./hours-view.js";
 
 const root = document.getElementById("root");
@@ -17,7 +18,6 @@ const pct = (a, b) => (b ? Math.round((a / b) * 100) : 0);
 const plural = (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`;
 const meter = (p) => `<span class="meter${p < 40 ? " low" : ""}"><i style="width:${p}%"></i></span>${p}%`;
 const fmtMin = (m) => (m >= 60 ? `${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} min` : ""}` : `${m} min`);
-const lines = (s) => (s ?? "").split(/\r?\n/).map((l) => l.replace(/^[-•*\d.)\s]+/, "").trim()).filter(Boolean);
 function workingDays(a, b) {
   let n = 0;
   for (const d = day(a); d <= day(b); d.setDate(d.getDate() + 1)) if (d.getDay() % 6) n++;
@@ -276,15 +276,15 @@ function legendSection(d, showLearners) {
 // ---------------------------------------------------------------------
 function aboutSection(d) {
   const p = d.program;
-  const objectives = lines(p.objectives);
+  const objectives = textLines(p.objectives);
   if (!p.overview && !objectives.length) return "";
   return `
     <section class="report-section">
       <h2>About This ${p.type === "project" ? "Project" : "Program"}</h2>
       <div class="card about-grid ${p.overview && objectives.length ? "" : "one"}">
-        ${p.overview ? `<div><h3>Overview</h3><p class="prose-text">${esc(p.overview)}</p>
+        ${p.overview ? `<div><h3>Overview</h3><div class="prose-text">${richText(p.overview)}</div>
           ${p.audience ? `<p class="muted small"><b>Audience:</b> ${esc(p.audience)}</p>` : ""}</div>` : ""}
-        ${objectives.length ? `<div><h3>Objectives</h3><ul class="objectives">${objectives.map((o) => `<li>${esc(o)}</li>`).join("")}</ul></div>` : ""}
+        ${objectives.length ? `<div><h3>Objectives</h3><ul class="objectives">${objectives.map((o) => `<li>${richInline(o)}</li>`).join("")}</ul></div>` : ""}
       </div>
     </section>`;
 }
@@ -324,10 +324,10 @@ function notesSection(d) {
 }
 // Several lines read as a list; one paragraph stays a paragraph
 function noteBody(text) {
-  const ls = text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  const ls = textLines(text);
   return ls.length > 1
-    ? `<ul>${ls.map((l) => `<li>${esc(l.replace(/^[-•*]\s*/, ""))}</li>`).join("")}</ul>`
-    : `<p>${esc(ls[0] ?? "")}</p>`;
+    ? `<ul>${ls.map((l) => `<li>${richInline(l)}</li>`).join("")}</ul>`
+    : `<p>${richInline(ls[0] ?? "")}</p>`;
 }
 
 // ---------------------------------------------------------------------
@@ -677,7 +677,7 @@ function journeySection(d) {
             <div class="agenda-main">
               <strong>${esc(s.title)}</strong>
               <span class="agenda-meta">${[esc(STEP_TYPE[s.type]?.short ?? s.type), s.required ? "" : "Optional", when(s) && esc(when(s)), s.standard_minutes ? `About ${fmtMin(s.standard_minutes)}` : ""].filter(Boolean).join(" · ")}</span>
-              ${s.description ? `<p>${esc(s.description)}</p>` : ""}
+              ${s.description ? richText(s.description) : ""}
             </div>
             <div class="agenda-done" ${tip(`${s.completed} of ${s.assigned} completed (${p}%)`, DEF.stepDone)} tabindex="0">
               ${s.assigned ? `${meter(p)}<span class="muted small">${s.completed} of ${s.assigned} completed${s.avg_score == null ? "" : ` · avg score ${s.avg_score}%`}</span>` : '<span class="muted small">Not assigned yet</span>'}

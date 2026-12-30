@@ -5,6 +5,7 @@ import { brand, team,
   PROGRAM_TYPE, TRAINING_TYPE, isProject, PROGRAM_STATUS, STEP_TYPE, LIBS, loadScript, downloadBlob, safeName, learningMinutes, ROLE_LABEL, trackSaved, recordingLinks,
 } from "../ui.js";
 import { loadWindowHosts, canTrack } from "../module-window.js";
+import { richTools, plainText } from "../rich-text.js";
 import { renderFormBuilder } from "./form-builder.js";
 import { imagesInSteps, removeImages } from "../question-image.js";
 import { exportProgramWorkbook } from "../program-export.js";
@@ -410,13 +411,13 @@ async function closeAndArchive(program, reload) {
     add("Program", [
       ["Title", program.title], ["Type", PROGRAM_TYPE[program.program_type]], ["Audience", program.audience ?? ""],
       ["Start Date", d(program.start_date)], ["Due Date", d(program.due_date)], ["Status", PROGRAM_STATUS[program.status].label],
-      ["Overview", program.overview ?? ""], ["Objectives", program.objectives ?? ""], ["Welcome Message", program.welcome_message ?? ""],
-      ["Required Reading", program.required_reading ?? ""], ["Archived On", new Date()],
+      ["Overview", plainText(program.overview)], ["Objectives", plainText(program.objectives)], ["Welcome Message", plainText(program.welcome_message)],
+      ["Required Reading", plainText(program.required_reading)], ["Archived On", new Date()],
     ], [20, 90]);
     add("Learning Journey", steps.map((s) => ({
       "#": s.position, Step: s.title, Type: STEP_TYPE[s.step_type].short, Required: s.is_required ? "Yes" : "No",
       "Available From": d(s.unlock_at), Due: d(s.due_at), "Session Start": d(s.session_start), "Pass Mark %": s.passing_score ?? "", "Final Screen Words": s.completion_text ?? "",
-      Link: linkOf(s), Instructions: s.description ?? "",
+      Link: linkOf(s), Instructions: plainText(s.description),
     })), [4, 34, 14, 9, 18, 18, 18, 11, 40, 40]);
     const { data: exclusions } = ids.length ? await sb.from("enrollment_exclusions").select("enrollment_id, step_id").in("enrollment_id", ids) : { data: [] };
     const removedFor = (id) => new Set((exclusions ?? []).filter((x) => x.enrollment_id === id).map((x) => x.step_id));
@@ -510,8 +511,8 @@ async function detailsTab(area, program, reload) {
       <label class="field">Start Date <input class="input" type="date" name="start_date" value="${esc(program.start_date ?? "")}"></label>
       <label class="field">Due Date <input class="input" type="date" name="due_date" value="${esc(program.due_date ?? "")}">
         <span class="hint">${project ? "The project deadline." : "The program deadline. You can extend it for individual learners on the Learners tab."}</span></label>
-      <label class="field span-2">Overview <textarea class="input prose" name="overview" placeholder="What this ${project ? "project" : "program"} is about, in a few sentences.">${esc(program.overview ?? "")}</textarea></label>
-      <label class="field span-2">Objectives <textarea class="input prose" name="objectives" placeholder="One objective per line">${esc(program.objectives ?? "")}</textarea>
+      <label class="field span-2">Overview <textarea class="input prose" data-rich name="overview" placeholder="What this ${project ? "project" : "program"} is about, in a few sentences.">${esc(program.overview ?? "")}</textarea>${richTools(program.overview ?? "")}</label>
+      <label class="field span-2">Objectives <textarea class="input prose" data-rich name="objectives" placeholder="One objective per line">${esc(program.objectives ?? "")}</textarea>
         <span class="hint">One per line.${project ? "" : " Learners see them as a list."}</span></label>
       <div class="span-2 form-actions"><button class="btn primary" type="submit">Save Details</button></div>
     </form>`;
@@ -577,11 +578,11 @@ async function welcomeTab(area, program, reload) {
       <form class="card stack" novalidate>
         <div class="form-error" hidden></div>
         <label class="field">Welcome Message
-          <textarea class="input prose" name="welcome_message" placeholder="A short welcome and orientation from the ${team()}.">${esc(program.welcome_message ?? "")}</textarea>
+          <textarea class="input prose" data-rich name="welcome_message" placeholder="A short welcome and orientation from the ${team()}.">${esc(program.welcome_message ?? "")}</textarea>${richTools(program.welcome_message ?? "")}
           <span class="hint">Shown at the top of the program, with the video.</span>
         </label>
         <label class="field">Required Reading
-          <textarea class="input prose tall" name="required_reading" placeholder="e.g. How to submit your PDF certificate and completed workbook after each module.">${esc(program.required_reading ?? "")}</textarea>
+          <textarea class="input prose tall" data-rich name="required_reading" placeholder="e.g. How to submit your PDF certificate and completed workbook after each module.">${esc(program.required_reading ?? "")}</textarea>
           <span class="hint">If filled in, learners must tick “I have read this” before the learning journey opens.</span>
         </label>
         <div class="form-actions"><button class="btn primary" type="submit">Save Message And Reading</button></div>
@@ -810,7 +811,7 @@ function editStep(program, step, steps, reload) {
         <label class="field">Title <input class="input" name="title" value="${esc(s.title ?? "")}" placeholder="e.g. Module 1: Leading with empathy"></label>
       </div>
       <label class="field">Instructions For Learners <span class="hint">(Optional)</span>
-        <textarea class="input prose short" name="description">${esc(s.description ?? "")}</textarea>
+        <textarea class="input prose short" data-rich name="description">${esc(s.description ?? "")}</textarea>${richTools(s.description ?? "")}
       </label>
       <label class="field" data-for="module ilt_session survey resource">Link
         <input class="input" name="url" type="url" value="${esc(linkOf(s))}" placeholder="https://">

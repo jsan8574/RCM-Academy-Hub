@@ -1967,3 +1967,42 @@ table.data .day-entry td { padding: 0 10px 0 32px; }
   .daily-facts > div { padding: 0 18px 0 0; border-left: 0; }
   .three { grid-template-columns: 1fr; }
 }
+
+/* ---------------------------------------------------------------------
+   Longer texts: real bullets, numbers and links (js/rich-text.js)
+   --------------------------------------------------------------------- */
+.rich { white-space: normal; overflow-wrap: anywhere; line-height: 1.55; min-width: 0; }
+.rich p, .rich ul, .rich ol { margin: 0 0 9px; }
+.rich > :last-child { margin-bottom: 0; }
+.rich p:has(+ ul), .rich p:has(+ ol) { margin-bottom: 4px; }
+.rich ul, .rich ol { display: block; padding-left: 21px; }
+.rich ul { list-style: disc; }
+.rich ol { list-style: decimal; }
+.rich li { margin: 2px 0; padding-left: 2px; }
+.rich li::marker { color: var(--ink-3); }
+.rich li.sub { margin-left: 20px; list-style-type: circle; }
+.rich ol li.sub { list-style-type: lower-alpha; }
+.rich a, .objectives a, .points a, .note-card a { color: var(--primary-600); font-weight: 600; text-decoration: underline; text-underline-offset: 2px; text-decoration-thickness: 1px; }
+.rich a:hover, .objectives a:hover, .points a:hover, .note-card a:hover { text-decoration-thickness: 2px; }
+.letter .rich { color: #e6f1f7; font-size: 15px; line-height: 1.65; }
+.letter .rich p { margin-bottom: 10px; }
+.letter .rich a { color: #9be4dc; }
+.letter .rich li::marker { color: #b8d4e3; }
+.letter .rich + .sign { margin-top: 14px; }
+.agenda-main .rich { margin-top: 6px; font-size: 13px; color: var(--ink-2); }
+.agenda-main .rich p { margin: 0 0 8px; }
+.agenda-main .rich > :last-child { margin-bottom: 0; }
+
+.rich-tools { font-weight: 400; }
+.rich-bar { display: flex; flex-wrap: wrap; gap: 2px 18px; }
+.rich-bar .text-btn { font-size: 12.5px; padding: 3px 0; }
+.rich-bar .text-btn svg { width: 15px; height: 15px; }
+.rich-link { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-top: 6px; }
+.rich-link .input { flex: 1 1 180px; min-width: 0; }
+.rich-err { display: block; margin-top: 4px; color: var(--crit-ink); font-size: 12px; }
+.rich-err:empty { display: none; }
+.rich-preview:empty { display: none; }
+.rich-preview { margin-top: 8px; padding: 2px 0 2px 14px; border-left: 2px solid var(--line-strong); color: var(--ink-2); font-size: 13px; }
+.rich-label { display: block; margin-bottom: 4px; color: var(--ink-3); font-size: 12px; font-weight: 600; }
+textarea[data-rich] { field-sizing: content; max-height: 340px; }
+.step-desc + .step-flags { margin-top: 8px; }

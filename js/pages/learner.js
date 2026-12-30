@@ -11,6 +11,7 @@ import { sb } from "../supabase.js";
 import { recordingLinks, brand, team, esc, toast, openModal, icons, stepIcon, fmtDate, fmtDateTime, PROGRAM_TYPE, STEP_TYPE, LIKERT } from "../ui.js";
 import { imageHtml, showImages } from "../question-image.js";
 import { isoDay, parseDay, today, daysOverdue } from "../task-dates.js";
+import { richText, richInline, textLines } from "../rich-text.js";
 import { newMessage } from "./messages.js";
 import { startSecureTest, enterFullScreen, secureRulesHtml, MAX_EXITS } from "../secure-test.js";
 import { matchingBody, wireMatching, readMatching, fillMatching, crosswordBody, wireCrossword, readCrossword, fillCrossword } from "../question-kinds.js";
@@ -388,7 +389,7 @@ async function programPage(main, ctx, programId) {
   const info = dueInfo(e.dueDate, e.pct === 100);
   const needVideo = p.welcome_video_path && !e.welcome_completed_at;
   const needReading = p.required_reading && !e.reading_ack_at;
-  const objectives = (p.objectives ?? "").split(/\r?\n/).map((l) => l.replace(/^[-•*\d.)\s]+/, "").trim()).filter(Boolean);
+  const objectives = textLines(p.objectives);
   const firstName = mode.name.split(" ")[0];
   const greeting = e.pct === 100 ? `Well Done, ${esc(firstName)} <span class="wave">🎉</span>`
     : e.pct > 0 ? `Welcome Back, ${esc(firstName)}` : `Welcome, ${esc(firstName)} <span class="wave">👋</span>`;
@@ -397,8 +398,8 @@ async function programPage(main, ctx, programId) {
   const nextStep = e.steps.find((s) => ["open", "redo"].includes(s.state.key)) ?? e.steps.find((s) => s.state.key !== "done");
   const nowIndex = e.steps.indexOf(nextStep);
   const doneCount = e.steps.filter((s) => s.state.key === "done").length;
-  const letter = (p.welcome_message ?? "").split(/\n\s*\n|\r?\n/).map((l) => l.trim()).filter(Boolean);
-  const points = (p.required_reading ?? "").split(/\r?\n/).map((l) => l.replace(/^[-•*\d.)\s]+/, "").trim()).filter(Boolean);
+  const letter = (p.welcome_message ?? "").trim();
+  const points = textLines(p.required_reading);
   const cta = needVideo ? "Watch The Welcome Video" : needReading ? "Read Before You Begin"
     : e.pct === 100 ? "Review Your Journey" : e.pct > 0 ? "Continue Your Journey" : "Start Your Journey";
 
@@ -444,7 +445,7 @@ async function programPage(main, ctx, programId) {
       </div>
       ${letter.length ? `
         <div class="letter">
-          ${letter.map((l) => `<p>${esc(l)}</p>`).join("")}
+          ${richText(letter)}
           <div class="sign"><span class="mark">${icons.brand}</span> The ${team()}</div>
         </div>` : ""}
     </section>
@@ -466,8 +467,8 @@ async function programPage(main, ctx, programId) {
     ${p.overview || objectives.length ? `
       <section class="card reveal" style="--i:3; margin-top:16px">
         <div class="card-head"><h2>About This Program</h2></div>
-        ${p.overview ? `<div class="prose-text">${esc(p.overview)}</div>` : ""}
-        ${objectives.length ? `<h3 class="sub-title">What You'll Be Able To Do</h3><ul class="objectives">${objectives.map((o) => `<li>${esc(o)}</li>`).join("")}</ul>` : ""}
+        ${p.overview ? `<div class="prose-text">${richText(p.overview)}</div>` : ""}
+        ${objectives.length ? `<h3 class="sub-title">What You'll Be Able To Do</h3><ul class="objectives">${objectives.map((o) => `<li>${richInline(o)}</li>`).join("")}</ul>` : ""}
       </section>` : ""}
 
     ${p.required_reading ? `
@@ -477,7 +478,7 @@ async function programPage(main, ctx, programId) {
           <div class="badge">${icons.review}</div>
           <div><h2>Before You Begin</h2><div class="muted small">A few things to know so your progress counts.</div></div>
         </div>
-        ${points.length > 1 ? `<ol class="points">${points.map((t) => `<li>${esc(t)}</li>`).join("")}</ol>` : `<div class="prose-text">${esc(p.required_reading)}</div>`}
+        ${points.length > 1 ? `<ol class="points">${points.map((t) => `<li><span>${richInline(t)}</span></li>`).join("")}</ol>` : `<div class="prose-text">${richText(p.required_reading)}</div>`}
         <div class="ack-row">
           ${e.reading_ack_at
             ? `<button class="btn ack done" disabled>${icons.check.replace("<svg", '<svg class="tick"')}<span>Read And Understood</span></button>`
@@ -682,7 +683,7 @@ function learnerStep(s, i, e) {
         <div class="step-type">${esc(STEP_TYPE[s.step_type].short)}${s.is_required ? "" : " · Optional"}</div>
         <strong>${esc(s.title)}</strong>
         ${sessionLine}
-        ${s.description && st.key !== "locked" ? `<div class="step-desc">${esc(s.description)}</div>` : ""}
+        ${s.description && st.key !== "locked" ? `<div class="step-desc">${richText(s.description)}</div>` : ""}
         ${open && catchUp(s) ? `<div class="rec-note">${icons.play}<div><b>Catch Up On The Recording</b><span>Missed the session, or part of it? Watch the recording${recordingLinks(s).length > 1 ? ` (${partsWord(recordingLinks(s).length)})` : ""}, then click <em>I've Watched It</em>. The session will count toward your completion.</span></div></div>` : ""}
         <div class="step-flags">
           <span class="pill ${stateClass}">${esc(st.label)}</span>${score}${duePill(info)}${s.standard_minutes && st.key !== "done" ? `<span class="pill">About ${s.standard_minutes >= 60 ? `${Math.floor(s.standard_minutes / 60)}h${s.standard_minutes % 60 ? ` ${s.standard_minutes % 60}m` : ""}` : `${s.standard_minutes}m`}</span>` : ""}
@@ -795,9 +796,9 @@ function uploadFile(step, e, reload) {
   const pick = many ? `Choose Up To ${max} Files` : "Choose A File";
   const { form } = openModal({
     title: `Upload: ${step.title}`,
-    intro: step.description ? esc(step.description)
+    intro: step.description ? ""
       : `Upload ${many ? `up to ${max} files` : "your file"}: a PDF, or a screenshot or photo (PNG or JPG). The ${team()} will check ${many ? "them" : "it"} before ${many ? "they count" : "it counts"} toward your completion.`,
-    body: `
+    body: `${step.description ? richText(step.description) : ""}
       <label class="dropzone">
         ${icons.upload}
         <strong data-file-name>${pick}</strong>
@@ -1239,7 +1240,7 @@ async function assessmentPage(main, ctx, programId, stepId) {
   main.innerHTML = `
     ${formHeader(back, step.title)}
     <section class="card quiz-intro">
-      ${step.description ? `<div class="prose-text">${esc(step.description)}</div>` : ""}
+      ${step.description ? `<div class="prose-text">${richText(step.description)}</div>` : ""}
       <div class="chips light">
         <span class="chip">${icons.assessment} ${count} Question${count === 1 ? "" : "s"}${points != null ? ` · ${Number(points)} Point${Number(points) === 1 ? "" : "s"}` : ""}</span>
         <span class="chip">${icons.clock} ${step.time_limit_minutes ? `${step.time_limit_minutes} Minute Time Limit` : "No Time Limit"}</span>
@@ -1463,7 +1464,7 @@ async function surveyPage(main, ctx, programId, stepId) {
   main.innerHTML = `
     ${formHeader(back, step.title, mode.preview ? "Learner view: you can try the questions, but nothing is submitted." : "")}
     <form class="stack assessment survey" novalidate>
-      ${step.description ? `<div class="card prose-text">${esc(step.description)}</div>` : ""}
+      ${step.description ? `<div class="card prose-text">${richText(step.description)}</div>` : ""}
       ${sectionsHtml(questions, sections, (q, n) => questionField(q, n))}
       ${identity}
       <div class="form-error" hidden></div>

@@ -6,6 +6,7 @@ import { sb } from "../supabase.js";
 import { brand,
   esc, toast, openModal, icons, toLocalInput, fromLocalInput, QTYPE, LIKERT, LIBS, loadScript, setSavedLook,
 } from "../ui.js";
+import { richTools } from "../rich-text.js";
 import { buildCrossword, gridCells, normWord } from "../crossword.js";
 import { imageHtml, showImages, redactImage, uploadImage, removeImages, imageProblem } from "../question-image.js";
 
@@ -142,7 +143,7 @@ export async function renderFormBuilder(main, program, stepId) {
         <div class="card-head"><h2>Settings</h2></div>
         <div class="form-grid">
           <label class="field span-2">Instructions For Learners
-            <textarea class="input prose short" data-set="description" placeholder="${isQuiz ? "e.g. Answer all questions. You have 20 minutes." : "e.g. Tell us how this program went for you."}">${esc(s.description)}</textarea></label>
+            <textarea class="input prose short" data-rich data-set="description" placeholder="${isQuiz ? "e.g. Answer all questions. You have 20 minutes." : "e.g. Tell us how this program went for you."}">${esc(s.description)}</textarea>${richTools(s.description)}</label>
           <label class="field">Opens <input class="input" type="datetime-local" data-set="unlock_at" value="${esc(s.unlock_at)}">
             <span class="hint">Leave empty to open as soon as the program is live.</span></label>
           <label class="field">Closes <input class="input" type="datetime-local" data-set="close_at" value="${esc(s.close_at)}">

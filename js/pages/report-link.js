@@ -4,6 +4,7 @@
 // (kept even when the link is turned off or replaced).
 import { sb } from "../supabase.js";
 import { esc, toast, openModal, copyText, fmtDateTime, drafts, icons } from "../ui.js";
+import "../rich-text.js";   // lists and links while typing
 
 const linkFor = (token) => `${location.origin}${location.pathname.replace(/[^/]*$/, "")}report.html#${token}`;
 
@@ -58,7 +59,7 @@ export async function shareReport(program) {
         <p class="muted small">Fill in any of these. Empty ones are left out of the report.</p>
         <div class="form-grid share-notes">
           ${NOTES.map(([k, label, hint]) => `<label class="field">${label}
-            <textarea class="input prose short" name="${k}" placeholder="${esc(hint)}">${esc(s[k] ?? "")}</textarea></label>`).join("")}
+            <textarea class="input prose short" data-rich name="${k}" placeholder="${esc(hint)}">${esc(s[k] ?? "")}</textarea></label>`).join("")}
         </div>
         <h3 class="sub-title">Action Plan <span class="muted small">(Optional)</span></h3>
         <p class="muted small">Next steps, who owns them and, where one can be set, a target date.</p>

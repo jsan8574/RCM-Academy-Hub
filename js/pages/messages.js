@@ -5,6 +5,7 @@
 //   #/messages/<thread>   the inbox with that conversation open
 import { sb } from "../supabase.js";
 import { team, esc, toast, openModal, icons, fmtDate, fmtDateTime } from "../ui.js";
+import { richText } from "../rich-text.js";
 
 const filters = { status: "open", q: "" };
 
@@ -177,7 +178,7 @@ function inbox(main, me, active) {
               <div>
                 <div class="mail-msg-head"><strong>${esc(name)}</strong>${fromStaff ? '<span class="pill teal">Trainer</span>' : ""}
                   <time>${esc(fmtDateTime(m.created_at))}</time></div>
-                <div class="prose-text">${esc(m.body)}</div>
+                <div class="prose-text">${richText(m.body, { named: false })}</div>
               </div>
             </article>`;
         }).join("")}
